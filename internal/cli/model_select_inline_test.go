@@ -179,7 +179,7 @@ func TestInlinePatternYBadgesUserClaudeLayerResolvesInlineAndTogglesDirect(t *te
 		t.Errorf("missing rail start/end glyphs:\n%s", out)
 	}
 	endIdx := strings.Index(out, "└")
-	tableIdx := strings.Index(out, "TOOL")
+	tableIdx := strings.Index(out, "Default provider  ")
 	launchIdx := strings.Index(out, "aiven-ai-gateway launch claude")
 	if endIdx < 0 || tableIdx < endIdx || launchIdx < endIdx {
 		t.Errorf("rail did not close before Review table & launch commands:\n%s", out)
@@ -1197,28 +1197,28 @@ func (p *plainSetupPrompter) ReadLine(prompt string) (string, error) {
 	return a, nil
 }
 
-// A change declined at review saves nothing, even when another selected tool is already up to date.
-func TestSetupDeclinedChangeLeavesSavedKeyAlone(t *testing.T) {
+// A change cancelled at review saves nothing, even when another selected tool is already up to date.
+func TestSetupCancelledChangeLeavesSavedKeyAlone(t *testing.T) {
 	srv, _ := inlineGateway(t, multiModelTestCatalogue)
 	env, home := inlineSetupEnv(t, srv.URL)
-	run := func(secret string, answers ...selectAnswer) string {
+	run := func(secret string, want int, answers ...selectAnswer) string {
 		p := &inlineSetupPrompter{secret: secret, scriptedSelector: scriptedSelector{answers: answers}}
 		var stderr strings.Builder
 		deps := inlineDeps(p, &stderr)
 		deps.HTTP = srv.Client()
 		deps.Stdin = strings.NewReader(secret + "\n")
-		if code := Run(t.Context(), []string{"setup", "--key-stdin"}, env, deps); code != 0 {
-			t.Fatalf("exit %d: %s", code, stderr.String())
+		if code := Run(t.Context(), []string{"setup", "--key-stdin"}, env, deps); code != want {
+			t.Fatalf("exit %d, want %d: %s", code, want, stderr.String())
 		}
 		return stderr.String()
 	}
 	// Pi and OpenCode, recommended defaults, Yes for all, then Apply.
-	run("synthetic-key", pick(0, 1), pick(0), pick(0), pick(0))
+	run("synthetic-key", 0, pick(0, 1), pick(0), pick(0), pick(0))
 	if err := os.Remove(filepath.Join(home, ".config", "opencode", "opencode.json")); err != nil {
 		t.Fatal(err)
 	}
-	// Pi is now up to date; OpenCode needs a change, and Cancel declines it.
-	out := run("rotated-key", pick(0, 1), pick(0), pick(0), pick(3))
+	// Pi is now up to date; OpenCode needs a change, and Cancel stops the run.
+	out := run("rotated-key", 1, pick(0, 1), pick(0), pick(0), pick(3))
 	got, err := os.ReadFile(creds.Path(home, srv.URL))
 	if err != nil || string(got) != "synthetic-key\n" {
 		t.Errorf("key file = %q, %v; want the key from before the run", got, err)

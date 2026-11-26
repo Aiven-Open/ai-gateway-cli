@@ -93,6 +93,10 @@ func shown(f harness.File, base []byte, table []models.Model) (string, string) {
 			_, old = collapse(old, "[the previous model list]")
 		}
 	}
+	// The first pass only records every hidden value of both sides, so that the second can hide a token count equal
+	// to one of them wherever it stands.
+	r.redact(old)
+	r.redact(data)
 	return r.redact(old), r.redact(data)
 }
 
@@ -230,17 +234,20 @@ func (r redactor) redact(text string) string {
 			return sub[1] + sub[2] + r.hide(sub[3]) + sub[4]
 		})
 	}
-	text = secretField.ReplaceAllStringFunc(text, func(m string) string {
+	text = replaceWhole(secretField, text, func(m string, whole bool) string {
 		sub := secretField.FindStringSubmatch(m)
 		quote, v := sub[2][:1], sub[2][1:len(sub[2])-1]
-		if r.keeps(sub[1], sub[2]) {
+		if whole && r.keeps(sub[1], sub[2]) || !whole && r.listKeeps(sub[1], sub[2]) {
 			return m
 		}
 		return sub[1] + quote + r.hide(v) + quote
 	})
 	text = r.lists(text)
-	text = numberField.ReplaceAllStringFunc(text, func(m string) string {
+	text = replaceWhole(numberField, text, func(m string, whole bool) string {
 		sub := numberField.FindStringSubmatch(m)
+		if whole && r.seen[sub[2]] == 0 && redact.Count(strings.TrimRight(sub[1], "\"' \t:="), sub[2]) {
+			return m
+		}
 		return sub[1] + r.hide(sub[2])
 	})
 	// Masking a comment can remove the end of a block comment, so containers are scanned first. A block comment that
@@ -360,7 +367,7 @@ func (r redactor) listString(b *strings.Builder, text string, i int, field strin
 	body, closed := text[i+len(delim):end], strings.HasPrefix(text[end:], delim)
 	if closed && !multi {
 		rest := strings.TrimLeft(text[end+1:], " \t")
-		if rest != "" && (rest[0] == ':' || rest[0] == '=') || r.keeps(field, delim+body+delim) {
+		if rest != "" && (rest[0] == ':' || rest[0] == '=') || r.listKeeps(field, delim+body+delim) {
 			b.WriteString(text[i : end+1])
 			return end + 1
 		}
@@ -408,15 +415,67 @@ func quoted(text string) bool {
 	return quote != 0
 }
 
-// keeps reports whether a credential field's quoted value only says where a key is. field is the name with its
-// separator; a JSON value is compared unescaped, since the launcher's helper command holds quotes.
-func (r redactor) keeps(field, quoted string) bool {
+// listKeeps is keeps for a string inside a credential field's list or object, where no token count is kept.
+func (r redactor) listKeeps(field, quoted string) bool {
+	name, v := fieldValue(field, quoted)
+	return r.located(name, v)
+}
+
+// fieldValue is the lower-cased name of field, given with its separator, and the unescaped value of quoted.
+func fieldValue(field, quoted string) (string, string) {
+	name := strings.ToLower(strings.TrimRight(field, "\"' \t:="))
 	v := quoted[1 : len(quoted)-1]
 	if quoted[0] == '"' {
 		if u, err := strconv.Unquote(quoted); err == nil {
 			v = u
 		}
 	}
-	name := strings.ToLower(strings.TrimRight(field, "\"' \t:="))
+	return name, v
+}
+
+// replaceWhole is ReplaceAllStringFunc that also tells f whether the match starts a name: a match that begins inside
+// a longer name, as max_tokens does in secret/max_tokens, says nothing about what the whole name holds.
+func replaceWhole(re *regexp.Regexp, text string, f func(m string, whole bool) string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range re.FindAllStringIndex(text, -1) {
+		whole := loc[0] == 0 || startsName(text[:loc[0]])
+		b.WriteString(text[last:loc[0]])
+		b.WriteString(f(text[loc[0]:loc[1]], whole))
+		last = loc[1]
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+// startsName reports whether a name can start right after before: at the start of a line or after an opening quote.
+// Anything else, such as a space, comma or brace, can also stand inside a quoted name, so it does not count.
+func startsName(before string) bool {
+	switch last := before[len(before)-1]; last {
+	case '\n', '\r':
+		return true
+	case '"', '\'':
+		return len(before) < 2 || before[len(before)-2] != '\\'
+	}
+	return false
+}
+
+// shownModel is a configured model value as setup prints it: a value shaped like a key, pasted there by mistake, is
+// hidden.
+func shownModel(model string) string {
+	return safe(keyShaped.ReplaceAllString(model, "<redacted>"))
+}
+
+// keeps reports whether a credential field's quoted value only says where a key is. field is the name with its
+// separator; a JSON value is compared unescaped, since the launcher's helper command holds quotes.
+func (r redactor) keeps(field, quoted string) bool {
+	name, v := fieldValue(field, quoted)
+	// A count equal to a value already hidden is hidden too, or it would give that value away.
+	return redact.Count(name, v) && r.seen[v] == 0 || r.located(name, v)
+}
+
+// located reports whether v, the value of the credential field name or a string inside it, only says where a key is.
+// A token count is not among them: inside a list or object the name belongs to the container, not to the value.
+func (r redactor) located(name, v string) bool {
 	return v == "" || launcherValue(v) || r.reference != nil && r.reference(name, v)
 }

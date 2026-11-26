@@ -44,7 +44,7 @@ func (p *callbackPrompter) ReadSecret(string) (string, error) {
 	return "", errors.New("unexpected secret prompt")
 }
 
-func TestFullPreviewRedactsBothSidesAndAllModels(t *testing.T) {
+func TestFileChangesRedactBothSidesAndSummariseModels(t *testing.T) {
 	t.Parallel()
 	s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
 	path := filepath.Join(s.fakeHome, toolFiles["pi"])
@@ -55,13 +55,12 @@ func TestFullPreviewRedactsBothSidesAndAllModels(t *testing.T) {
 	if r.code != 0 || strings.Contains(r.stdout+r.stderr, secret) {
 		t.Fatalf("unsafe preview or failed setup: exit %d", r.code)
 	}
-	for _, model := range []string{"aiven-model", "claude-sonnet", "claude-opus", "gpt-sol", "glm"} {
-		if !strings.Contains(r.stderr, `"id": "`+model+`"`) {
-			t.Errorf("full view omits %s", model)
-		}
+	if !strings.Contains(r.stderr, `"models": [5 models: aiven-model, claude-opus, … +3 more]`) ||
+		strings.Contains(r.stderr, `"id": "glm"`) {
+		t.Errorf("file changes do not summarise the model list:\n%s", r.stderr)
 	}
 	if !strings.Contains(r.stderr, "<redacted ") {
-		t.Fatal("full view did not redact the unrelated provider")
+		t.Fatal("file changes did not redact the unrelated provider")
 	}
 }
 

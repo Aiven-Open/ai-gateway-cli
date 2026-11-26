@@ -241,6 +241,7 @@ func setup(ctx context.Context, args []string, env config.Env, deps Deps) int {
 			"setup: a harness is required without a terminal; use login for credential-only input",
 		)
 	}
+	printIntro(p.ui)
 	s := &setupSession{
 		ctx:        ctx,
 		env:        env,
@@ -1113,4 +1114,20 @@ func gatewayCategory(err error) string {
 		return "the gateway sent an unexpected response"
 	}
 	return "the request failed"
+}
+
+// setupIntro is what every setup run prints first, before any check or prompt.
+const setupIntro = "Aiven AI Gateway setup\n" +
+	"Connects your coding tools to Aiven AI Gateway. Checks your key, adds an Aiven\n" +
+	"profile to each tool, then saves the key. No tool settings change until you apply.\n" +
+	"Source: https://github.com/Aiven-Open/ai-gateway-cli\n"
+
+// printIntro prints setupIntro, its first line bold on a styled terminal, then a blank line.
+func printIntro(u ui) {
+	lines := strings.Split(strings.TrimSuffix(setupIntro, "\n"), "\n")
+	u.printf("%s\n", u.th.bold(lines[0]))
+	for _, l := range lines[1:] {
+		u.line(0, l)
+	}
+	u.printf("\n")
 }

@@ -34,6 +34,7 @@ var errNotAttempted = errors.New("not attempted after authentication failure or 
 var errNotGranted = errors.New("which this key does not grant")
 
 func notGranted(path, model string, table []models.Model) error {
+	model = shownModel(model)
 	if alias := models.ProviderAlias(table, model); alias != "" {
 		return fmt.Errorf("%s selects %s, %w (try %s; aiven-ai-gateway models lists granted "+
 			"models), then update it or rerun setup interactively", path, model, errNotGranted, alias)
