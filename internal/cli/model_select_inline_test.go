@@ -180,7 +180,7 @@ func TestInlinePatternYBadgesUserClaudeLayerResolvesInlineAndTogglesDirect(t *te
 	}
 	endIdx := strings.Index(out, "└")
 	tableIdx := strings.Index(out, "Default provider  ")
-	launchIdx := strings.Index(out, "aiven-ai-gateway launch claude")
+	launchIdx := strings.Index(out, "aiven-ai-gateway claude")
 	if endIdx < 0 || tableIdx < endIdx || launchIdx < endIdx {
 		t.Errorf("rail did not close before Review table & launch commands:\n%s", out)
 	}
@@ -1749,7 +1749,7 @@ func TestCustomizeHubSanitizesDraftLabels(t *testing.T) {
 	if len(sel.asked) == 0 {
 		t.Fatal("hub asked nothing")
 	}
-	if got, want := sel.asked[0].options[0].detail, safe("evil\x1b[31m\u202emodel"); got != want {
+	if got, want := sel.asked[0].options[0].detail, "evil[31mmodel"; got != want {
 		t.Errorf("hub detail %q, want %q", got, want)
 	}
 }

@@ -155,7 +155,7 @@ type setupOptions struct {
 }
 
 // parseSetup rejects unknown inputs without echoing a possible pasted credential.
-func parseSetup(args []string) (setupOptions, error) {
+func parseSetup(args []string, cmd string) (setupOptions, error) {
 	var o setupOptions
 	for _, a := range args {
 		switch name, _, _ := strings.Cut(a, "="); {
@@ -173,7 +173,7 @@ func parseSetup(args []string) (setupOptions, error) {
 			)
 		default:
 			return setupOptions{}, errors.New(
-				"setup: unexpected argument. Run: aiven-ai-gateway setup --help",
+				"setup: unexpected argument. Run: " + cmd + " setup --help",
 			)
 		}
 	}
@@ -227,7 +227,7 @@ type setupSession struct {
 }
 
 func setup(ctx context.Context, args []string, env config.Env, deps Deps) int {
-	o, err := parseSetup(args)
+	o, err := parseSetup(args, deps.command())
 	if err != nil {
 		return fail(deps, err.Error())
 	}
@@ -279,8 +279,8 @@ func (s *setupSession) execute() int {
 		if len(installed) == 0 {
 			s.p.ui.line(0, "No supported coding harnesses found on PATH.")
 			s.p.ui.line(0, "Supported harnesses: "+strings.Join(toolNames, ", ")+".")
-			s.p.ui.line(0, "Install one, then run: aiven-ai-gateway setup")
-			s.p.ui.line(0, "Run 'aiven-ai-gateway login' to save your key now.")
+			s.p.ui.line(0, "Install one, then run: "+s.p.cmd+" setup")
+			s.p.ui.line(0, "Run '"+s.p.cmd+" login' to save your key now.")
 			return 0
 		}
 		for _, tool := range installed {
@@ -333,7 +333,7 @@ func (s *setupSession) preflightTool(tool string) *setupTarget {
 	if _, lookup := s.deps.Runner.LookPath(tool); err == nil && lookup != nil {
 		t.missing = true
 		err = fmt.Errorf(
-			"%s is required but not installed; install it, then run aiven-ai-gateway setup %s",
+			"%s is required but not installed; install it, then run "+s.p.cmd+" setup %s",
 			tool,
 			tool,
 		)
@@ -400,7 +400,7 @@ func (s *setupSession) runBeats() (approved []approvedWrite, exitCode int, done 
 				return nil, fail(s.deps, err.Error()), true
 			}
 			if len(picked) == 0 {
-				s.p.ui.line(0, laterHint)
+				s.p.ui.line(0, fmt.Sprintf(laterHint, s.p.cmd))
 				return nil, 0, true
 			}
 			prevPicked = map[string]bool{}
@@ -911,7 +911,7 @@ func obtainKey(
 				p.ui.line(
 					2,
 					fmt.Sprintf(
-						"Using saved key %s (run 'aiven-ai-gateway login' to replace).",
+						"Using saved key %s (run '"+p.cmd+" login' to replace).",
 						maskKey(fileKey),
 					),
 				)

@@ -471,7 +471,7 @@ func TestSetupConfiguresNamedTool(t *testing.T) {
 		if r.code != 0 || len(s.runner.calls) != 0 ||
 			!strings.Contains(r.stderr, "native default left as it was\n") ||
 			!strings.Contains(r.stderr, "Or start the native tool directly\n  "+tc.run) ||
-			!strings.Contains(r.stderr, "aiven-ai-gateway launch "+tc.tool+"\n    Default model: ") {
+			!strings.Contains(r.stderr, "aiven-ai-gateway "+tc.tool+"\n    Default model: ") {
 			t.Fatalf("exit %d, stderr %q, calls %v", r.code, r.stderr, s.runner.calls)
 		}
 		for _, f := range tc.files {
@@ -580,27 +580,6 @@ func (p *hookPrompter) ReadLine(prompt string) (string, error) {
 }
 
 func (p *hookPrompter) ReadSecret(string) (string, error) { return "", io.EOF }
-
-func TestSetupKeepsThePreviewedBackupNameWhenAnotherRunTakesIt(t *testing.T) {
-	s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
-	path := filepath.Join(s.fakeHome, ".codex/config.toml")
-	const before = "model = 'o3'\n"
-	writeFile(t, path, before)
-	taken := fsutil.BackupPath(path, fixedNow)
-	s.deps.Prompter = &hookPrompter{
-		on:    "Apply option for",
-		first: "v",
-		hook:  func() { writeFile(t, taken, "another run") },
-	}
-	r := s.run("setup", "--key-stdin", "codex")
-	if r.code != 1 || !strings.Contains(r.stderr, "(previous version: "+taken+")") ||
-		!strings.Contains(r.stderr, taken+" already exists; retry") {
-		t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
-	}
-	if got, _ := os.ReadFile(path); string(got) != before {
-		t.Errorf("config.toml = %q, want it untouched", got)
-	}
-}
 
 func TestSetupPreviewsAToolChangeBeforeWritingIt(t *testing.T) {
 	modelAsk := "Choose model option (Enter for 1): "

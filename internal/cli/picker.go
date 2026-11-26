@@ -14,8 +14,7 @@ import (
 // toolNames are the tools setup can configure, in menu order; each is also the name of its binary.
 var toolNames = []string{"pi", "opencode", "codex", "claude", "omp"}
 
-const laterHint = "To configure a harness later, run: " +
-	"aiven-ai-gateway setup <pi|opencode|codex|claude|omp>"
+const laterHint = "To configure a harness later, run: %s setup <pi|opencode|codex|claude|omp>"
 
 // discoverTools partitions toolNames into installed (found on PATH) and missing.
 func discoverTools(deps Deps) (installed, missing []string) {
@@ -171,9 +170,8 @@ func parsePickList(answer string, offered []string, offeredOnly bool) ([]string,
 func pickLaunch(deps Deps, p presenter) (string, error) {
 	installed, _ := discoverTools(deps)
 	if len(installed) == 0 {
-		return "", errors.New(
-			"no supported harness is installed; install one, then run aiven-ai-gateway setup <harness>",
-		)
+		return "", errors.New("no supported harness is installed; install one, then run " +
+			deps.command() + " setup <harness>")
 	}
 	if p.inline != nil {
 		c := choice{title: "Launch one installed harness", theme: &p.ui.th}

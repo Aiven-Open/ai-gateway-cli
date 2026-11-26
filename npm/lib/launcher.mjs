@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Aiven, Helsinki, Finland. https://aiven.io/
 
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync, statSync, accessSync, constants } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync, accessSync, constants } from "node:fs";
 import { createRequire } from "node:module";
 import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,7 +10,7 @@ import { binaryName, packageName, selectTarget } from "./platforms.mjs";
 
 const require = createRequire(import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
-const wrapper = fileURLToPath(new URL("../bin/aiven-ai-gateway.mjs", import.meta.url));
+const binDir = fileURLToPath(new URL("../bin/", import.meta.url));
 
 export function resolveBinary() {
   const target = selectTarget(process.platform, process.arch, process.config.variables.arm_version);
@@ -37,7 +37,8 @@ export function resolveBinary() {
   let binary;
   try {
     binary = realpathSync(join(dirname(metadataPath), "bin", binaryName(target)));
-    if (!statSync(binary).isFile() || binary === realpathSync(wrapper)) throw new Error();
+    const wrappers = readdirSync(binDir).map((script) => realpathSync(join(binDir, script)));
+    if (!statSync(binary).isFile() || wrappers.includes(binary)) throw new Error();
     accessSync(binary, process.platform === "win32" ? constants.F_OK : constants.X_OK);
   } catch {
     throw new Error("native binary is missing, not executable or points to the npm wrapper; reinstall @aivenio/ai-gateway");
@@ -45,7 +46,8 @@ export function resolveBinary() {
   return binary;
 }
 
-export function run(argv) {
+// name is the command the calling bin script stands for; the shim a platform puts on PATH may hide it.
+export function run(argv, name = "aiven-ai-gateway") {
   let binary;
   try {
     binary = resolveBinary();
@@ -59,9 +61,15 @@ export function run(argv) {
     process.stderr.write("aiven-ai-gateway: cannot start native binary; reinstall @aivenio/ai-gateway\n");
     process.exitCode = 1;
   };
+  // npx and npm exec leave no command on PATH, so the tool's hints go through npx there.
+  const invokedAs = process.env.npm_command === "exec" ? "npx" : name;
   let child;
   try {
-    child = spawn(binary, argv, { stdio: "inherit", shell: false });
+    child = spawn(binary, argv, {
+      stdio: "inherit",
+      shell: false,
+      env: { ...process.env, AIVEN_AI_GATEWAY_INVOKED_AS: invokedAs },
+    });
   } catch {
     // Node throws, rather than emitting "error", for any spawn failure other than EACCES, EAGAIN, EMFILE, ENFILE and
     // ENOENT; Windows reports a file that is not a valid executable that way.
