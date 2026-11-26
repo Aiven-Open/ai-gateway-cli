@@ -470,7 +470,7 @@ func TestSetupConfiguresNamedTool(t *testing.T) {
 		if r.code != 0 || len(s.runner.calls) != 0 ||
 			!strings.Contains(r.stderr, "native default left as it was\n") ||
 			!strings.Contains(r.stderr, "Or start the native tool directly\n  "+tc.run) ||
-			!strings.Contains(r.stderr, "aiven-ai-gateway launch "+tc.tool+"  ") {
+			!strings.Contains(r.stderr, "aiven-ai-gateway launch "+tc.tool+"\n    Default model: ") {
 			t.Fatalf("exit %d, stderr %q, calls %v", r.code, r.stderr, s.runner.calls)
 		}
 		for _, f := range tc.files {
@@ -1212,5 +1212,60 @@ func TestSetupRestoresKeyFileModeWhenKeyIsUnchanged(t *testing.T) {
 	); r.code != 0 || info.Mode().Perm() != 0o600 ||
 		got != keyShort+"\n" {
 		t.Errorf("exit %d, mode %v, key file %q, stderr %q", r.code, info.Mode().Perm(), got, r.stderr)
+	}
+}
+
+// The prompt names the file the harness planner will edit, which may be opencode.jsonc or OMP's config.yaml.
+// Mutant: nativeFileOf returns the first snapshot file whatever the launcher-only plan holds.
+func TestDefaultProviderPromptNamesInspectedFile(t *testing.T) {
+	for _, tc := range []struct{ tool, file, data string }{
+		{"opencode", ".config/opencode/opencode.jsonc", "{}\n"},
+		{"omp", ".omp/agent/config.yaml", "theme: dark\n"},
+	} {
+		s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+		writeFile(t, filepath.Join(s.fakeHome, filepath.FromSlash(tc.file)), tc.data)
+		s.deps.Prompter = &scriptedPrompter{answers: []string{"", "n", "n"}}
+		r := s.run("setup", tc.tool, "--plain")
+		if !strings.Contains(r.stderr, "updates ~/"+tc.file) {
+			t.Errorf("%s: prompt does not name ~/%s: %q", tc.tool, tc.file, r.stderr)
+		}
+	}
+}
+
+// When the native default file cannot be edited, the default prompt does not offer Yes and names no file.
+// Mutant: selectDirectInvocation offers every eligible tool whether or not its native default is editable.
+func TestDefaultPromptWithholdsYesWhenNativeFileUneditable(t *testing.T) {
+	s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+	config := filepath.Join(s.fakeHome, ".omp/agent/config.yml")
+	const aliased = "roles: &roles\n  default: other/model\nmodelRoles: *roles\n"
+	writeFile(t, config, aliased)
+	s.deps.Prompter = &scriptedPrompter{answers: []string{"", "", "1"}}
+	r := s.run("setup", "omp", "--plain")
+	const why = "OMP default config cannot be edited, so Aiven is available through the launch command only."
+	if r.code != 0 || !strings.Contains(r.stderr, why) ||
+		strings.Contains(r.stderr, "Yes — make Aiven the default") {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if got := readOrEmpty(t, config); got != aliased {
+		t.Errorf("config.yml changed: %q", got)
+	}
+}
+
+// An OMP config.yml whose modelRoles is a YAML alias cannot be edited, which matters only when Aiven is to become
+// the default: launcher-only setup proceeds and leaves the file alone.
+// Mutant: remove the launcher-only fallback prepare call in prepareSnapshot.
+func TestLauncherOnlySetupIgnoresUneditableNativeDefault(t *testing.T) {
+	s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+	config := filepath.Join(s.fakeHome, ".omp/agent/config.yml")
+	const aliased = "roles: &roles\n  default: other/model\nmodelRoles: *roles\n"
+	writeFile(t, config, aliased)
+	if r := s.run("setup", "omp", "--yes"); r.code != 0 {
+		t.Fatalf("launcher-only: exit %d, stderr %q", r.code, r.stderr)
+	}
+	if got := readOrEmpty(t, config); got != aliased {
+		t.Errorf("config.yml changed: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(s.fakeHome, ".omp/agent/models.yml")); err != nil {
+		t.Errorf("models.yml not written: %v", err)
 	}
 }

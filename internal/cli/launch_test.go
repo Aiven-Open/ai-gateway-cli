@@ -764,3 +764,22 @@ func TestLaunchAndSetupRefuseMalformedPreferences(t *testing.T) {
 		t.Fatalf("setup: exit %d, stderr %q", r.code, r.stderr)
 	}
 }
+
+// A management command must reach the tool first, as typed: a model flag in front turns it into a prompt.
+func TestNativeManagementCommandsGetNoModel(t *testing.T) {
+	for tool, commands := range map[string][][]string{
+		"pi":       {{"uninstall", "npm:x"}, {"remove", "npm:x"}, {"list"}},
+		"opencode": {{"providers", "list"}, {"auth", "list"}, {"plugin", "x"}, {"plug", "x"}, {"models"}},
+		"omp":      {{"update"}, {"plugin", "x"}, {"commit"}},
+	} {
+		for _, native := range commands {
+			s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+			if r := s.setupAndLaunch(tool, native...); r.code != 0 {
+				t.Fatalf("%s %q: %s", tool, native, r.stderr)
+			}
+			if got, want := s.launched().argv, append([]string{tool}, native...); !slices.Equal(got, want) {
+				t.Errorf("%s %q: argv %q, want %q", tool, native, got, want)
+			}
+		}
+	}
+}

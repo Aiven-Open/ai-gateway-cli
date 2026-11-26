@@ -138,7 +138,7 @@ func ModelArgs(args []string, model, flag string) []string {
 		return args
 	}
 	switch args[0] {
-	case "update", "install", "remove", "list", "config", "plugin", "commit":
+	case "update", "install", "remove", "uninstall", "list", "config", "plugin", "commit":
 		return args
 	}
 	out := make([]string, 0, len(args)+2)

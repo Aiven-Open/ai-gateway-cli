@@ -207,7 +207,7 @@ func inspectConfiguredModel(
 		}
 		return firstGranted
 	}
-	return configuredModel{}
+	return launcherPrefModel(env, table, tool)
 }
 
 // shortHomePath renders path with a leading "~" when it lies under userHome.
@@ -236,7 +236,8 @@ func toolBadge(
 			shortHomePath(env.UserHome, existing.file),
 		)
 	}
-	if existing.present && existing.granted {
+	// A launcher tool's model is only a saved preference, which says nothing about its files; Ready below does.
+	if existing.present && existing.granted && !isLauncherPrefTool(tool) {
 		return fmt.Sprintf("configured (%s)", safe(existing.model))
 	}
 	switch tool {
@@ -311,25 +312,6 @@ func resolvedToolModel(
 		return harness.AliasFor(table, sel)
 	}
 	return models.SonnetOrFirst(table)
-}
-
-func nativeDefaultFile(tool string, env config.Env) string {
-	switch tool {
-	case "claude":
-		return "~/.claude/settings.json"
-	case "codex":
-		return "~/.codex/config.toml"
-	case "pi":
-		return "~/.pi/agent/settings.json"
-	case "opencode":
-		if env.ConfigHome != "" {
-			return filepath.Join(env.ConfigHome, "opencode", "opencode.json")
-		}
-		return "~/.config/opencode/opencode.json"
-	case "omp":
-		return "~/.omp/agent/config.yml"
-	}
-	return ""
 }
 
 type modelMenuItem struct {
@@ -504,7 +486,7 @@ func selectCustomizeHub(
 		switch {
 		case entry.set:
 			customizedAny = true
-			detail = entry.label
+			detail = safe(entry.label)
 		case t.existing.present && !t.existing.granted:
 			hasUnresolved = true
 			if firstUnresolved < 0 {
@@ -938,13 +920,13 @@ func selectDirectInvocation(
 	env config.Env,
 	eligible []*setupTarget,
 ) (string, error) {
-	if len(eligible) == 0 {
+	if eligible = withholdUneditable(p, eligible); len(eligible) == 0 {
 		return "none", nil
 	}
 	if len(eligible) == 1 {
 		t := eligible[0]
 		tool := t.out.tool
-		nativeFile := nativeDefaultFile(tool, env)
+		nativeFile := nativeDefaultFile(t, env)
 		yesDetail := "updates " + nativeFile
 		if tool == "claude" && t.existing.present && !t.existing.granted &&
 			t.existing.file == filepath.Join(env.UserHome, ".claude", "settings.json") {
@@ -1081,7 +1063,7 @@ func selectDirectPerTool(
 			theme:     &p.ui.th,
 		}
 		for _, t := range eligible {
-			detail := nativeDefaultFile(t.out.tool, env)
+			detail := nativeDefaultFile(t, env)
 			if t.out.tool == "claude" && t.existing.present && !t.existing.granted &&
 				t.existing.file == filepath.Join(env.UserHome, ".claude", "settings.json") {
 				detail += " (fixes ungranted model)"
@@ -1119,7 +1101,7 @@ func selectDirectPerTool(
 		offered[i] = t.out.tool
 		p.ui.line(
 			4,
-			fmt.Sprintf("%d) %s (%s)", i+1, toolLabel(t.out.tool), nativeDefaultFile(t.out.tool, env)),
+			fmt.Sprintf("%d) %s (%s)", i+1, toolLabel(t.out.tool), nativeDefaultFile(t, env)),
 		)
 	}
 	for range 3 {
@@ -1153,4 +1135,62 @@ func selectDirectPerTool(
 		return strings.Join(names, ", ") + " directly", nil
 	}
 	return "", errors.New("no answer: expected tool numbers or names")
+}
+
+// launcherPrefModel is a Pi, OpenCode or OMP launcher preference the key still grants, as a configured model, so a
+// single-tool rerun offers to keep it as the multi-tool path already does. Other tools have none.
+func launcherPrefModel(env config.Env, table []models.Model, tool string) configuredModel {
+	pref := grantedModelPref(env, table, tool)
+	if pref == "" {
+		return configuredModel{}
+	}
+	return configuredModel{
+		present: true,
+		granted: true,
+		file:    config.ModelPrefsPath(env.UserHome),
+		setting: tool,
+		model:   pref,
+	}
+}
+
+// nativeFileOf is the file setup edits to make Aiven a tool's default, as inspection found it: the file only that
+// choice adds to the write set, else the first file setup edits, which is the native one for OpenCode and Codex.
+func nativeFileOf(snapshot, launcherOnly harness.Plan) string {
+	dedicated := make(map[string]bool, len(launcherOnly.Files))
+	for _, f := range launcherOnly.Files {
+		dedicated[f.Path] = true
+	}
+	for _, f := range snapshot.Files {
+		if !dedicated[f.Path] {
+			return f.Path
+		}
+	}
+	if len(snapshot.Files) > 0 {
+		return snapshot.Files[0].Path
+	}
+	return ""
+}
+
+// withholdUneditable drops the tools whose native default cannot be edited, since choosing Aiven as their default
+// would fail, and says why in one line each. It never names the file, which setup will not write.
+func withholdUneditable(p presenter, eligible []*setupTarget) []*setupTarget {
+	var offered []*setupTarget
+	for _, t := range eligible {
+		if t.nativeErr == nil {
+			offered = append(offered, t)
+			continue
+		}
+		p.ui.line(
+			2,
+			toolLabel(
+				t.out.tool,
+			)+" default config cannot be edited, so Aiven is available through the launch command only.",
+		)
+	}
+	return offered
+}
+
+// nativeDefaultFile names t's native default file for the default-provider prompt, with ~ for the home.
+func nativeDefaultFile(t *setupTarget, env config.Env) string {
+	return shortHomePath(env.UserHome, t.nativeFile)
 }
