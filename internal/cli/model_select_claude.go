@@ -41,7 +41,7 @@ func claudeMenu(
 	title, items := ungrantedItems(title, env, table, existing)
 	if existing.present && existing.granted {
 		items = append(items, modelMenuItem{option: option{
-			label: "Keep current", detail: safe(existing.model),
+			label: "Keep current", detail: shownModel(existing.model),
 		}})
 	}
 	recommended := claude.RecommendedSelection(table)
@@ -70,7 +70,7 @@ func ungrantedItems(
 	if !existing.present || existing.granted {
 		return title, nil
 	}
-	title = fmt.Sprintf("%s (current %s is not granted)", title, safe(existing.model))
+	title = fmt.Sprintf("%s (current %s is not granted)", title, shownModel(existing.model))
 	items := []modelMenuItem{{
 		refuse: true,
 		option: option{
@@ -82,7 +82,7 @@ func ungrantedItems(
 		items = append(items, modelMenuItem{
 			sel: harness.ModelSelection{Model: alias},
 			option: option{
-				label:  fmt.Sprintf("Switch to %s (matches %s)", safe(alias), safe(existing.model)),
+				label:  fmt.Sprintf("Switch to %s (matches %s)", safe(alias), shownModel(existing.model)),
 				detail: modelDisplayDetail(table, alias),
 			},
 		})
@@ -116,7 +116,12 @@ func selectClaudeModels(
 		}
 		it := items[picked]
 		if it.refuse {
-			return harness.ModelSelection{}, "", notGranted(existing.file, existing.model, table)
+			return harness.ModelSelection{}, "", notGranted(
+				env.UserHome,
+				existing.file,
+				existing.model,
+				table,
+			)
 		}
 		if !it.custom {
 			return it.sel, it.option.label, nil

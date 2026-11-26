@@ -70,11 +70,6 @@ func projectLayerPaths(userHome, workDir string) []string {
 	}
 }
 
-// IsProjectPath reports whether path is one of the read-only project .claude/settings*.json layers.
-func IsProjectPath(userHome, workDir, path string) bool {
-	return path != "" && slices.Contains(projectLayerPaths(userHome, workDir), path)
-}
-
 func nativeLayerSpecs(userHome, workDir string) []layerSpec {
 	specs := []layerSpec{{kind: layerUser, path: filepath.Join(userHome, ".claude", "settings.json")}}
 	for _, p := range projectLayerPaths(userHome, workDir) {
@@ -174,6 +169,31 @@ func ProjectUngranted(
 	return selectedPath, eff, selectedSetting, true
 }
 
+// grantedProjectLayers is layers without the project layers that make the project select a model the key does not
+// grant. The project files are resolved together, as Claude Code reads them; while their selection is ungranted, the
+// file that made it is dropped, so a sibling with a granted model still counts. Setup never writes those files, so
+// setup and launch read such a file as absent and agree on the model that runs.
+func grantedProjectLayers(t []models.Model, layers []layer) []layer {
+	for len(t) > 0 {
+		project := slices.DeleteFunc(
+			slices.Clone(layers),
+			func(l layer) bool { return l.kind != layerProject },
+		)
+		s, path, _ := pinnedFrom(t, defaultSlots(t), project...)
+		if _, granted := models.Find(t, cmp.Or(running(s, s.main, nil), s.main)); path == "" || granted {
+			break
+		}
+		kept := slices.DeleteFunc(slices.Clone(layers), func(l layer) bool {
+			return l.kind == layerProject && l.path == path
+		})
+		if len(kept) == len(layers) {
+			break
+		}
+		layers = kept
+	}
+	return layers
+}
+
 // withPins adopts model pins from the dedicated settings cfg, then canonical user and project settings, local over
 // shared. When cfg holds an explicit launcher-only dedicated choice (granted model with blank env.ANTHROPIC_MODEL,
 // or granted env.ANTHROPIC_MODEL), user ~/.claude/settings.json pins do not override it; project layers always win.
@@ -191,7 +211,7 @@ func withPins(
 	if err != nil {
 		return slots{}, err
 	}
-	res, _, _ := pinnedFrom(t, s, layers...)
+	res, _, _ := pinnedFrom(t, s, grantedProjectLayers(t, layers)...)
 	return res, nil
 }
 
@@ -214,7 +234,10 @@ func Effective(
 	if err != nil {
 		return "", "", "", err
 	}
-	s, selectedPath, selectedSetting := pinnedFrom(t, defaultSlots(t), layers...)
+	s, selectedPath, selectedSetting := pinnedFrom(
+		t,
+		defaultSlots(t),
+		grantedProjectLayers(t, layers)...)
 	return selectedPath, cmp.Or(running(s, s.main, nil), s.main), selectedSetting, nil
 }
 
