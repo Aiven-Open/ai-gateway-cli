@@ -185,13 +185,13 @@ func claudeSlotNotes(
 ) (notes []string, warning string) {
 	held, haiku, unslotted := claude.Placement(table, sel)
 	for _, h := range held {
-		notes = append(notes, fmt.Sprintf("%s takes the %s", safe(h[1]), h[0]))
+		notes = append(notes, fmt.Sprintf("%s takes the %s", shownModel(h[1]), h[0]))
 	}
 	if haiku != "" {
-		warning = fmt.Sprintf(claudeHaikuWarning, safe(haiku))
+		warning = fmt.Sprintf(claudeHaikuWarning, shownModel(haiku))
 	}
 	if len(unslotted) > 0 {
-		notes = append(notes, claudeNoTierNote+safe(strings.Join(unslotted, ", ")))
+		notes = append(notes, claudeNoTierNote+shownModel(strings.Join(unslotted, ", ")))
 	}
 	return notes, warning
 }
