@@ -109,3 +109,44 @@ func TestShowChangesLeavesHintTextInFilesAlone(t *testing.T) {
 		t.Errorf("stderr %q", out)
 	}
 }
+
+func TestReviewHidesShowFileChangesWhenNoFilesWrite(t *testing.T) {
+	pending := []pendingPreview{{
+		target:      &setupTarget{out: &targetOutcome{tool: "pi"}},
+		prefChanged: true,
+		prefAlias:   "claude-sonnet",
+	}}
+	_, opts, acts := reviewMenu(pending, true)
+	labels := make([]string, len(opts))
+	for i, o := range opts {
+		labels[i] = o.label
+	}
+	if want := []string{"Apply", "Back", "Cancel"}; !slices.Equal(labels, want) {
+		t.Fatalf("options = %q, want %q", labels, want)
+	}
+	for _, ans := range []string{"v", "view"} {
+		if _, ok := reviewAnswer(ans, acts); ok {
+			t.Errorf("reviewAnswer(%q) accepted without file writes", ans)
+		}
+	}
+
+	// In a mixed batch, showChanges skips tools that only update launcher preferences.
+	var stderr strings.Builder
+	deps := inlineDeps(&scriptedSelector{}, &stderr)
+	p := newPresenter(config.Env{}, deps, false)
+	files := []harness.File{{
+		Path: filepath.Join(t.TempDir(), "settings.json"),
+		Data: []byte("{\"model\":\"claude-sonnet\"}\n"),
+	}}
+	mixed := append(pending, pendingPreview{
+		target: &setupTarget{out: &targetOutcome{tool: "claude"}},
+		files:  files, write: files,
+		names: backupNames{time.Unix(0, 0), map[string]string{}},
+	})
+	if err := showChanges(p, mixed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out := stderr.String(); strings.Contains(out, "Pi") || !strings.Contains(out, "Claude Code") {
+		t.Errorf("mixed showChanges output = %q", out)
+	}
+}

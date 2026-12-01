@@ -157,7 +157,7 @@ saving any key or configuration.
 Finally, `setup` closes the vertical rail (`└`) and shows, for each tool, the
 default model, the other models Claude Code's `/model` will list, the default
 provider and the files it will write, then asks `Apply` (`Apply all` for several
-tools), `Show file changes`, `Back` or `Cancel`. `Show file changes` prints the
+tools), `Show file changes` (when files will change), `Back` or `Cancel`. `Show file changes` prints the
 redacted diff, each generated model list on one summary line, and asks again;
 `Cancel` stops the run with a nonzero exit, while answering `n` to one tool
 declines it; `--yes` and runs

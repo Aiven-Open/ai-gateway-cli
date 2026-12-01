@@ -402,8 +402,6 @@ func fileNote(existed bool, backup string) string {
 	return ""
 }
 
-//
-
 // modelNames lists the first n aliases in sorted order and counts the rest.
 func modelNames(table []models.Model, n int) string {
 	var names []string

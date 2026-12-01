@@ -44,11 +44,15 @@ func reviewMenu(pending []pendingPreview, allowBack bool) (string, []option, []r
 		}
 		back.detail = "change default provider or models"
 	}
-	opts := []option{
-		apply,
-		{label: "Show file changes", detail: "print the redacted diff, then ask again"},
+	opts := []option{apply}
+	acts := []reviewAction{actApply}
+	if slices.ContainsFunc(pending, func(item pendingPreview) bool { return len(item.write) > 0 }) {
+		opts = append(
+			opts,
+			option{label: "Show file changes", detail: "print the redacted diff, then ask again"},
+		)
+		acts = append(acts, actShowChanges)
 	}
-	acts := []reviewAction{actApply, actShowChanges}
 	if allowBack {
 		opts, acts = append(opts, back), append(acts, actBack)
 	}
@@ -131,7 +135,7 @@ func reviewAnswer(answer string, acts []reviewAction) (reviewAction, bool) {
 	case "", "y", "yes":
 		return actApply, true
 	case "v", "view":
-		return actShowChanges, true
+		return actShowChanges, slices.Contains(acts, actShowChanges)
 	case "n", "no":
 		return actDecline, true
 	case "c", "cancel":
@@ -148,6 +152,9 @@ func reviewAnswer(answer string, acts []reviewAction) (reviewAction, bool) {
 // showChanges prints the redacted diff of every pending tool, generated model lists collapsed, then diffNote.
 func showChanges(p presenter, pending []pendingPreview, table []models.Model) error {
 	for _, item := range pending {
+		if len(item.write) == 0 {
+			continue
+		}
 		_, diff, err := changes(item.files, table, item.names, true)
 		if err != nil {
 			return err
