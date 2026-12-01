@@ -68,7 +68,7 @@ func Informational(args, environ []string, deps Deps) (bool, int) {
 	return checkCommandArgs(cmd, args[1:], environ, deps)
 }
 
-// rejectedForm refuses a key on the command line and the commands that were removed.
+// rejectedForm refuses a key on the command line and the removed connect command.
 func rejectedForm(args []string, deps Deps) (bool, int) {
 	head, _, _ := strings.Cut(args[0], "=")
 	switch {
@@ -79,9 +79,6 @@ func rejectedForm(args []string, deps Deps) (bool, int) {
 		)
 	case args[0] == "connect":
 		return true, fail(deps, "connect was removed. Run: "+deps.command()+" setup <harness>")
-	case args[0] == "omp" && len(args) > 1 && args[1] == "init":
-		return true, fail(deps, "omp init was removed; existing project files are left as they are. "+
-			"Run: "+deps.command()+" setup omp")
 	}
 	return false, 0
 }

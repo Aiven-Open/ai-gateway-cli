@@ -221,22 +221,47 @@ func TestPiAndOmpDefaultQuestionsAreIndependent(t *testing.T) {
 	}
 }
 
-func TestOmpInitIsRejectedWithoutSideEffects(t *testing.T) {
-	for _, args := range [][]string{{"omp", "init"}, {"omp", "init", "--help"}, {"omp", "init", "--architect", "sk-pasted-secret-value"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			g := newGatewayDouble(t)
-			s := newSession(t, g).loggedIn(keyValid)
+func TestOmpInitForwardsLikeLaunch(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"init"}, []string{"omp", "--model", "aiven/claude-sonnet", "init"}},
+		{[]string{"init", "--help"}, []string{"omp", "init", "--help"}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+			if r := s.run("setup", "omp", "--yes"); r.code != 0 {
+				t.Fatalf("setup: %d %s", r.code, r.stderr)
+			}
 			project := filepath.Join(s.env.WorkDir, ".omp/config.yml")
 			writeFile(t, project, "modelRoles:\n  architect: aiven-gateway/x\n")
 			before := configurationSnapshot(t, s.fakeHome, s.env.WorkDir)
-			r := s.run(args...)
-			if r.code != 1 || !strings.Contains(r.stderr, "omp init was removed") ||
-				strings.Contains(r.stderr, "sk-pasted") {
-				t.Fatalf("%d %s", r.code, r.stderr)
+			if r := s.run(append([]string{"omp"}, tc.args...)...); r.code != 0 {
+				t.Fatalf("short form: %d %s", r.code, r.stderr)
+			}
+			if r := s.run(append([]string{"launch", "omp"}, tc.args...)...); r.code != 0 {
+				t.Fatalf("launch form: %d %s", r.code, r.stderr)
+			}
+			if len(s.runner.calls) != 2 {
+				t.Fatalf("exec calls = %d, want 2", len(s.runner.calls))
+			}
+			shortArgv, launchArgv := s.runner.calls[0].argv, s.runner.calls[1].argv
+			if !slices.Equal(shortArgv, tc.want) {
+				t.Errorf("omp %q launched %q, want %q", tc.args, shortArgv, tc.want)
+			}
+			if !slices.Equal(shortArgv, launchArgv) {
+				t.Errorf(
+					"omp %q launched %q, launch omp %q launched %q",
+					tc.args,
+					shortArgv,
+					tc.args,
+					launchArgv,
+				)
 			}
 			after := configurationSnapshot(t, s.fakeHome, s.env.WorkDir)
-			if len(g.journal()) != 0 || len(s.runner.calls) != 0 || !reflect.DeepEqual(before, after) {
-				t.Fatal("removed initializer has side effects")
+			if !reflect.DeepEqual(before, after) {
+				t.Fatal("omp init modified configuration files")
 			}
 		})
 	}

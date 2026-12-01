@@ -151,7 +151,6 @@ func TestMalformedInvocationsAreRefusedWithoutEcho(t *testing.T) {
 		{[]string{"setup"}, "setup: a harness is required without a terminal; use login for credential-only input"},
 		{[]string{"sk-pasted"}, "unknown command. Run: aiven-ai-gateway --help"},
 		{[]string{"connect", "claude", "sk-pasted"}, "connect was removed. Run: aiven-ai-gateway setup <harness>"},
-		{[]string{"omp", "init", "-h"}, "omp init was removed; existing project files are left as they are. Run: aiven-ai-gateway setup omp"},
 	} {
 		var out, errb bytes.Buffer
 		handled, code := cli.Informational(tc.args, nil, cli.Deps{Stdout: &out, Stderr: &errb})
@@ -171,6 +170,7 @@ func TestMalformedInvocationsAreRefusedWithoutEcho(t *testing.T) {
 		{"version"},
 		{"claude", "--help"},
 		{"codex", "sk-pasted"},
+		{"omp", "init", "-h"},
 		{"launch", "pi", "--", "--help"},
 		{"launch", "pi", "--help"},
 		{"launch", "claude", "--dangerously-skip-permissions"},
