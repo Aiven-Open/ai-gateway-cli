@@ -20,6 +20,11 @@ import (
 
 var yamlCredential = regexp.MustCompile(`(?i)^` + redact.Name + `$`)
 
+// credentialName reports whether a YAML field name may hold a credential.
+func credentialName(name string) bool {
+	return yamlCredential.MatchString(name)
+}
+
 // YAML admits unquoted and block values; quoted-string redaction cannot protect its original diff side.
 func (r redactor) yaml(text string) string {
 	if strings.TrimSpace(text) == "" {
@@ -39,7 +44,7 @@ func (r redactor) yaml(text string) string {
 		} else if err != nil {
 			return "<redacted: YAML preview unavailable>\n"
 		}
-		r.yamlValues(expanded, "")
+		r.yamlValues(expanded, "", false)
 	}
 	for _, doc := range file.Docs {
 		if doc.Body != nil {
@@ -49,24 +54,29 @@ func (r redactor) yaml(text string) string {
 	return file.String()
 }
 
-func (r redactor) yamlValues(value any, field string) {
+func (r redactor) yamlValues(value any, field string, nested bool) {
 	switch value := value.(type) {
 	case map[string]any:
 		for key, child := range value {
-			name := key
-			if yamlCredential.MatchString(field) {
-				name = field
+			name, inside := key, false
+			if credentialName(field) {
+				name, inside = field, true
 			}
-			r.yamlValues(child, name)
+			r.yamlValues(child, name, inside)
 		}
 	case []any:
 		for _, child := range value {
-			r.yamlValues(child, field)
+			r.yamlValues(child, field, true)
 		}
 	case nil:
 	default:
 		text := fmt.Sprint(value)
-		if yamlCredential.MatchString(field) && !r.keeps(field+":", strconv.Quote(text)) {
+		// Inside a list or object the name is the container's, so no value there is kept as a token count.
+		kept := r.keeps(field+":", strconv.Quote(text))
+		if nested {
+			kept = r.located(strings.ToLower(field), text)
+		}
+		if credentialName(field) && !kept {
 			r.mask(text)
 		}
 	}
@@ -88,7 +98,7 @@ func (r yamlRedactor) Visit(node ast.Node) ast.Visitor {
 
 func (r yamlRedactor) value(name string, node ast.Node) ast.Node {
 	if value, ok := node.(*ast.StringNode); ok &&
-		r.keeps(name+":", strconv.Quote(value.Value)) {
+		r.listKeeps(name+":", strconv.Quote(value.Value)) {
 		return node
 	}
 	if _, empty := node.(*ast.NullNode); empty {
@@ -99,7 +109,7 @@ func (r yamlRedactor) value(name string, node ast.Node) ast.Node {
 		value = node.String()
 	}
 	text := fmt.Sprint(value)
-	if !yamlCredential.MatchString(name) && r.seen[text] == 0 {
+	if (!credentialName(name) || redact.Count(strings.ToLower(name), text)) && r.seen[text] == 0 {
 		return node
 	}
 	masked := r.mask(text)

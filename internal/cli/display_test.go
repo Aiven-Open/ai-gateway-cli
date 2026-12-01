@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -228,6 +229,129 @@ func TestRedactHidesAValueThatReadsLikeAPlaceholder(t *testing.T) {
 	}
 }
 
+func TestRedactShowsTokenCountsAndHidesTokens(t *testing.T) {
+	for _, line := range []string{
+		`"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "163840"`,
+		`"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000"`,
+		`"maxTokens": 32000`,
+		`max_output_tokens = 64000`,
+		`"context_window_tokens": 1000000`,
+	} {
+		if got := newRedactor(nil).redact(line); got != line {
+			t.Errorf("redact(%s) = %s, want it unchanged", line, got)
+		}
+	}
+	for _, line := range []string{
+		`"ACCESS_TOKEN": "opaque"`,
+		`"GITHUB_TOKENS": "opaque"`,
+		`"max_auth_tokens": "opaque"`,
+		`"token": 42`,
+		`api_tokens = "opaque"`,
+		`"INPUT_ACCESS_TOKENS": "12345678"`,
+		`"GITHUB_OUTPUT_TOKENS": "12345678"`,
+		`"secret/max_tokens": "12345678"`,
+		`secret/max_tokens = 12345678`,
+		`input_one_time_tokens = 12345678`,
+		`"max_tokens": ["12345678"]`,
+		`"max_tokens": {"x": "12345678"}`,
+	} {
+		if got := newRedactor(nil).redact(line); !strings.Contains(got, "<redacted 1>") {
+			t.Errorf("redact(%s) = %s, want the value hidden", line, got)
+		}
+	}
+}
+
+func TestRedactHidesNonNumbersUnderTokenCountNames(t *testing.T) {
+	hidden := map[string]string{
+		"MAX_REFRESH_TOKENS":   `"MAX_REFRESH_TOKENS": "opaque09"`,
+		"GITHUB_OUTPUT_TOKENS": `"GITHUB_OUTPUT_TOKENS": "opaque10"`,
+		"MINT_TOKENS":          `"MINT_TOKENS": "opaque11"`,
+		"max_pat_tokens":       `"max_pat_tokens": "opaque12"`,
+		"input_tokens":         `"input_tokens": "opaque16"`,
+		"JSON list":            `"max_tokens": ["opaque13"]`,
+		"JSON object":          `"max_tokens": {"x": "opaque14"}`,
+		"TOML float":           `max_tokens = 1e5opaque`,
+	}
+	for name, line := range hidden {
+		if got := newRedactor(
+			nil,
+		).redact(line); strings.Contains(got, "opaque") ||
+			strings.Contains(got, "1e5") {
+			t.Errorf("%s: redact(%s) = %s, want the value hidden", name, line, got)
+		}
+	}
+	for name, text := range map[string]string{
+		"YAML list":   "max_tokens:\n  - opaque18\n",
+		"YAML scalar": "max_tokens: opaque19\n",
+		"YAML quoted": "MAX_REFRESH_TOKENS: \"opaque20\"\n",
+		"YAML object": "max_tokens:\n  x: opaque21\n",
+	} {
+		if got := newRedactor(nil).yaml(text); strings.Contains(got, "opaque") {
+			t.Errorf("%s: yaml(%q) = %q, want the value hidden", name, text, got)
+		}
+	}
+	for _, line := range []string{
+		`"ANTHROPIC_AUTH_TOKEN": "opaque01"`,
+		`"AWS_BEARER_TOKEN_BEDROCK": "opaque02"`,
+		`"OPENAI_API_KEY": "opaque03"`,
+		`"note": "sk-abcdefgh12345678"`,
+	} {
+		if got := newRedactor(
+			nil,
+		).redact(line); strings.Contains(got, "opaque") ||
+			strings.Contains(got, "sk-abc") {
+			t.Errorf("redact(%s) = %s, want the value hidden", line, got)
+		}
+	}
+}
+
+func TestRedactShowsTokenCountNumbersInYAMLAndJSON(t *testing.T) {
+	for _, line := range []string{
+		`"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"`,
+		`"CLAUDE_CODE_MAX_CONTEXT_TOKENS": 200000`,
+	} {
+		if got := newRedactor(nil).redact(line); got != line {
+			t.Errorf("redact(%s) = %s, want it unchanged", line, got)
+		}
+	}
+	for _, text := range []string{"max_tokens: 200000\n", "max_tokens: \"200000\"\n"} {
+		if got := newRedactor(nil).yaml(text); got != text {
+			t.Errorf("yaml(%q) = %q, want it unchanged", text, got)
+		}
+	}
+	for _, text := range []string{
+		"max_tokens:\n  - \"12345678\"\n",
+		"max_tokens:\n  x: 12345678\n",
+		"input_access_tokens: 12345678\n",
+		"max_tokens:\n  x: 12345678\nplain: 12345678\n",
+		"api_key: \"12345678\"\nmax_tokens: \"12345678\"\n",
+	} {
+		if got := newRedactor(nil).yaml(text); strings.Contains(got, "12345678") {
+			t.Errorf("yaml(%q) = %q, want the value hidden", text, got)
+		}
+	}
+}
+
+// Show file changes goes through changes, so the context window a settings file declares is readable there.
+func TestShowChangesKeepsContextWindowAndHidesToken(t *testing.T) {
+	f := harness.File{
+		Path: filepath.Join(t.TempDir(), "aiven.settings.json"),
+		Data: []byte(
+			`{"env":{"CLAUDE_CODE_MAX_CONTEXT_TOKENS":"163840","ANTHROPIC_AUTH_TOKEN":"opaque-value"}}` + "\n",
+		),
+	}
+	_, diff, err := changes(
+		[]harness.File{f},
+		nil,
+		backupNames{time.Unix(0, 0), map[string]string{}},
+		true,
+	)
+	if err != nil || !strings.Contains(diff, `"CLAUDE_CODE_MAX_CONTEXT_TOKENS":"163840"`) ||
+		strings.Contains(diff, "opaque-value") {
+		t.Fatalf("diff %q, %v", diff, err)
+	}
+}
+
 func TestCollapseModelsTouchesOnlyTheGatewayProvidersList(t *testing.T) {
 	text := string(harness.JSON(map[string]any{
 		"mcp": map[string]any{"aiven": map[string]any{"models": []any{"keep-me"}}},
@@ -273,5 +397,37 @@ func TestShownSummarisesAnUnchangedYAMLModelListOnBothSides(t *testing.T) {
 	)
 	if !strings.HasSuffix(from, "    models: [the previous model list]\n") {
 		t.Errorf("changed list: %q", from)
+	}
+}
+
+// A token count equal to a hidden credential is hidden with it.
+func TestRedactHidesTokenCountEqualToHiddenCredential(t *testing.T) {
+	for _, old := range []string{
+		`{"password": "8675309", "max_tokens": 8675309}`,
+		`{"max_tokens": 8675309, "password": "8675309"}`,
+	} {
+		before, after := shown(harness.File{Path: "c.json", Data: []byte(old + "\n")}, []byte(old), nil)
+		if strings.Contains(before+after, "8675309") {
+			t.Errorf("before %q, after %q", before, after)
+		}
+	}
+	// The credential may stand on the other side of the diff only.
+	before, after := shown(
+		harness.File{Path: "c.json", Data: []byte(`{"password": "8675309"}`)},
+		[]byte(`{"max_tokens": 8675309}`),
+		nil,
+	)
+	if strings.Contains(before+after, "8675309") {
+		t.Errorf("before %q, after %q", before, after)
+	}
+	// A count name after a space inside a quoted name says nothing about what the whole name holds.
+	const spaced = `{"my secret max_tokens": 4242001}`
+	before, after = shown(
+		harness.File{Path: "c.json", Data: []byte(spaced + "\n")},
+		[]byte(spaced),
+		nil,
+	)
+	if strings.Contains(before+after, "4242001") {
+		t.Errorf("before %q, after %q", before, after)
 	}
 }
