@@ -12,6 +12,7 @@ func TestProviderAliasDerivesGrantedMatches(t *testing.T) {
 	t.Parallel()
 
 	granted := []models.Model{
+		{Alias: "claude-fable-5-2", Owner: "Anthropic"},
 		{Alias: "claude-sonnet-4-5", Owner: "Anthropic"},
 		{Alias: "claude-sonnet-5-5", Owner: "Anthropic"},
 		{Alias: "claude-opus-4-6", Owner: "Anthropic"},
@@ -21,6 +22,7 @@ func TestProviderAliasDerivesGrantedMatches(t *testing.T) {
 		{Alias: "gpt-oss-120b", Owner: "OpenAI"},
 		{Alias: "glm-5", Owner: "Z.ai"},
 		{Alias: "deepseek-v3.2", Owner: "DeepSeek"},
+		{Alias: "deepseek-v4.1-flash-1017", Owner: "DeepSeek"},
 		{Alias: "qwen3-coder-480b", Owner: "Alibaba"},
 		{Alias: "devstral-2-123b", Owner: "Mistral AI"},
 		{Alias: "mistral-large-2402", Owner: "Mistral AI"},
@@ -77,7 +79,17 @@ func TestProviderAliasDerivesGrantedMatches(t *testing.T) {
 			id:   "eu.anthropic.claude-haiku-5-5",
 			want: "claude-haiku-5.5",
 		},
+		{
+			name: "dotted fable with revision",
+			id:   "eu.anthropic.claude-fable-5.2-v1:0",
+			want: "claude-fable-5-2",
+		},
 		{name: "openai dated", id: "gpt-5.4-2026-03-05", want: "gpt-5.4"},
+		{
+			name: "deepseek dated default suffix",
+			id:   "deepseek-v4.1-flash-1017@default",
+			want: "deepseek-v4.1-flash-1017",
+		},
 		{name: "openai bedrock unscoped", id: "openai.gpt-oss-120b-1:0", want: "gpt-oss-120b"},
 		{name: "openai bedrock global", id: "global.openai.gpt-oss-120b-1:0", want: "gpt-oss-120b"},
 		{name: "openai bedrock plain", id: "us.openai.gpt-5.4", want: "gpt-5.4"},
@@ -125,13 +137,14 @@ func TestProviderAliasDerivesGrantedMatches(t *testing.T) {
 func TestProviderAliasRejectsPublisherMismatches(t *testing.T) {
 	t.Parallel()
 
-	// Private alias reusing a public id belongs to Aiven, not Anthropic; LiteLLM placeholder still resolves
+	// Private alias reusing a public id belongs to Aiven, not Anthropic; the placeholder owner still resolves
 	// public models to their reviewed publisher so wrong-vendor prefixes are rejected.
 	granted := []models.Model{
 		{Alias: "claude-opus-5-5", Owner: "Aiven"},
 		{Alias: "claude-sonnet-5-5", Owner: "openai"},
 		{Alias: "glm-5", Owner: "Aiven"},
 		{Alias: "deepseek-v3.2", Owner: "Aiven"},
+		{Alias: "deepseek-v4.1-flash-1017", Owner: "NVIDIA"},
 		{Alias: "private-only", Owner: "Aiven"},
 		{Alias: "custom-qwen", Owner: "Alibaba"},
 		{Alias: "unowned-private", Owner: ""},
@@ -148,6 +161,7 @@ func TestProviderAliasRejectsPublisherMismatches(t *testing.T) {
 		{id: "global.zai.glm-5", want: ""},
 		{id: "glm-5@default", want: ""},
 		{id: "deepseek-v3.2@20251201", want: ""},
+		{id: "deepseek-v4.1-flash-1017@default", want: ""},
 		{id: "private-only@default", want: ""},
 		{id: "qwen.custom-qwen-v1:0", want: "custom-qwen"},
 		{id: "deepseek.custom-qwen-v1:0", want: ""},

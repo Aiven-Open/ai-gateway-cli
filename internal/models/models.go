@@ -86,12 +86,8 @@ func SonnetOrFirst(ms []Model) string {
 	return OpenWeightOrFirst(ms)
 }
 
-// CodexOrFirst returns production `gpt-6.1-sol` or `gpt-6-sol` when granted, else an OpenAI non-gpt-oss alias,
-// else SonnetOrFirst.
+// CodexOrFirst returns the preferred OpenAI non-gpt-oss alias when granted, else SonnetOrFirst.
 func CodexOrFirst(ms []Model) string {
-	if a := FirstGranted(ms, "gpt-6.1-sol", "gpt-6-sol"); a != "" {
-		return a
-	}
 	if a := openAIMain(ms); a != "" {
 		return a
 	}

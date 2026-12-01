@@ -677,16 +677,13 @@ func buildModelMenu(
 	table []models.Model,
 	existing configuredModel,
 	index, total int,
-) (title, subtitle string, items []modelMenuItem) {
+) (title, subtitle string, items []modelMenuItem, defaultIdx int) {
 	prefix := ""
 	if total > 1 {
 		prefix = fmt.Sprintf("[%d/%d] ", index, total)
 	}
-	switch tool {
-	case "codex":
-		title = "Default model for Codex"
-	default:
-		title = "Default model for " + toolLabel(tool)
+	title = "Default model for " + toolLabel(tool)
+	if tool != "codex" {
 		subtitle = fmt.Sprintf(
 			"Registers all %d granted models; sets default for the launcher CLI",
 			len(table),
@@ -701,7 +698,14 @@ func buildModelMenu(
 			},
 		})
 	}
+	var defaultModel string
+	if !existing.present && tool == "codex" {
+		defaultModel = models.CodexOrFirst(table)
+	}
 	for _, pr := range models.Presets(table) {
+		if defaultModel != "" && pr.Main == defaultModel {
+			defaultIdx = len(items)
+		}
 		items = append(items, modelMenuItem{
 			option: option{label: pr.Name, detail: safe(pr.Main)},
 			sel:    harness.ModelSelection{Preset: pr.ID},
@@ -716,7 +720,7 @@ func buildModelMenu(
 			custom: true,
 		})
 	}
-	return title, subtitle, items
+	return title, subtitle, items, defaultIdx
 }
 
 func modelDisplayDetail(table []models.Model, alias string) string {
@@ -762,7 +766,7 @@ func selectToolModel(
 	if tool == "claude" {
 		return selectClaudeModels(deps, p, env, table, existing, index, total, allowBack)
 	}
-	title, subtitle, items := buildModelMenu(tool, env, table, existing, index, total)
+	title, subtitle, items, defaultIdx := buildModelMenu(tool, env, table, existing, index, total)
 	if len(items) == 0 {
 		return harness.ModelSelection{}, "", nil
 	}
@@ -771,7 +775,7 @@ func selectToolModel(
 		opts[i] = it.option
 	}
 	for {
-		pickedIdx, err := selectMenuOption(deps, p, title, subtitle, opts, 0, allowBack)
+		pickedIdx, err := selectMenuOption(deps, p, title, subtitle, opts, defaultIdx, allowBack)
 		if err != nil {
 			return harness.ModelSelection{}, "", err
 		}

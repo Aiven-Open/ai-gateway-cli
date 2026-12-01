@@ -21,6 +21,7 @@ const (
 	keyOpenWeightLA    = "sk-test-open-weight-la"
 	keyProductionOwned = "sk-test-production-owned"
 	keyGeminiFour      = "sk-test-gemini-four"
+	keyMixedFrontier   = "sk-test-mixed-frontier"
 )
 
 func init() {
@@ -30,6 +31,13 @@ func init() {
 		`{"id":"gemini-4-hydrogen","object":"model","created":0,"owned_by":"Google"}`,
 		`{"id":"gemini-4-neon","object":"model","created":0,"owned_by":"Google"}`,
 	}
+	keyModels[keyMixedFrontier] = bareEntries(
+		"claude-sonnet-5-5",
+		"deepseek-v4.1-flash-1017",
+		"gemini-4-neon",
+		"gpt-6.1-sol",
+		"gpt-6.2-sol",
+	)
 	keyModels[keyOpenWeightLA] = []string{
 		`{"id":"deepseek-v3.2","object":"model","created":0,"owned_by":"DeepSeek","context_window_tokens":163840}`,
 		`{"id":"devstral-2-123b","object":"model","created":0,"owned_by":"Mistral AI","context_window_tokens":262144}`,
@@ -567,6 +575,77 @@ func TestSingleToolRerunKeepsSavedLauncherModel(t *testing.T) {
 			if r.code != 0 || err != nil || got != "deepseek-v3.2" ||
 				!strings.Contains(r.stderr, "Keep current (deepseek-v3.2)") {
 				t.Fatalf("exit %d, preference %q %v, stderr %q", r.code, got, err, r.stderr)
+			}
+		})
+	}
+}
+
+func TestSetupPlainCodexDefault(t *testing.T) {
+	t.Parallel()
+	const refuseProfile = "model = \"gpt-retired\"\n"
+	for _, tc := range []struct {
+		name, tool, key, existing, answer, wantPrompt, wantModel, wantStderr string
+		refuse                                                               bool
+	}{
+		{"fresh 6.2", "codex", keyMixedFrontier, "", "", "2", "gpt-6.2-sol", "", false},
+		{"6.1 fallback", "codex", keyProduction, "", "", "2", "gpt-6.1-sol", "", false},
+		{"claude-only", "codex", keyClaudeOnly, "", "", "1", "claude-sonnet", "", false},
+		{"manual anthropic", "codex", keyMixedFrontier, "", "1", "2", "claude-sonnet-5-5", "", false},
+		{"manual gemini", "codex", keyMixedFrontier, "", "3", "2", "gemini-4-neon", "", false},
+		{"manual open-weight", "codex", keyMixedFrontier, "", "4", "2", "deepseek-v4.1-flash-1017", "", false},
+		{"existing granted", "codex", keyMixedFrontier, "claude-sonnet-5-5", "", "1", "claude-sonnet-5-5", "1) Keep current (claude-sonnet-5-5)", false},
+		{"existing ungranted", "codex", keyMixedFrontier, "gpt-retired", "", "1", "", "1) Keep unchanged (refuse setup)", true},
+		{"opencode enter", "opencode", keyMixedFrontier, "", "", "1", "", "opencode -m aiven/claude-sonnet-5-5\n", false},
+		{"opencode openai", "opencode", keyMixedFrontier, "", "2", "1", "", "opencode -m aiven/gpt-6.2-sol\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGatewayDouble(t)
+			probes := recordProbes(t, g)
+			s := newSession(t, g).stdin(tc.key)
+			profilePath := filepath.Join(s.fakeHome, ".codex/aiven.config.toml")
+			if tc.existing != "" {
+				writeFile(t, profilePath, "model = \""+tc.existing+"\"\n")
+			}
+			answers := []string{tc.answer, "2", "y"}
+			if tc.refuse {
+				answers = []string{tc.answer}
+			}
+			prompt := &scriptedPrompter{answers: answers}
+			s.deps.Prompter = prompt
+			r := s.run("setup", tc.tool, "--key-stdin", "--plain")
+			wantAsk := "Choose model option (Enter for " + tc.wantPrompt + "): "
+			if len(prompt.prompts) == 0 || prompt.prompts[0] != wantAsk {
+				t.Errorf("prompts = %q, want %q", prompt.prompts, wantAsk)
+			}
+			if tc.wantStderr != "" && !strings.Contains(r.stderr, tc.wantStderr) {
+				t.Errorf("stderr missing %q:\n%s", tc.wantStderr, r.stderr)
+			}
+			if tc.refuse {
+				if r.code == 0 || !strings.Contains(r.stderr, "does not grant") {
+					t.Fatalf("exit %d, stderr:\n%s", r.code, r.stderr)
+				}
+				if got := probes(); len(got) != 0 {
+					t.Errorf("sent probes on refusal: %v", got)
+				}
+				if _, err := os.Stat(s.keyPath()); !os.IsNotExist(err) {
+					t.Error("saved key on ungranted refusal")
+				}
+				if data, _ := os.ReadFile(profilePath); string(data) != refuseProfile {
+					t.Errorf("profile changed on refusal: %q", data)
+				}
+				return
+			}
+			if r.code != 0 {
+				t.Fatalf("setup exit %d: %s", r.code, r.stderr)
+			}
+			if tc.tool == "codex" {
+				if got := codexConfigOf(t, s).Model; got != tc.wantModel {
+					t.Errorf("profile model = %q, want %q", got, tc.wantModel)
+				}
+				if got := probes()["/v1/responses"]; !slices.Equal(got, []string{tc.wantModel}) {
+					t.Errorf("responses probes = %v, want [%s]", got, tc.wantModel)
+				}
 			}
 		})
 	}

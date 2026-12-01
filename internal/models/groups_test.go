@@ -15,7 +15,7 @@ func TestGroupTrustsTheCatalogueOwnerThenReviewedIDsAndNeverAPrefix(t *testing.T
 		group, name string
 	}{
 		{models.Model{Alias: models.Router, Owner: "Aiven"}, models.RoutingGroup, models.Router},
-		// LiteLLM's relayed listing calls every model OpenAI's; the reviewed id wins.
+		// The lowercase "openai" placeholder owner states no publisher; the reviewed id wins.
 		{models.Model{Alias: "claude-sonnet-5-5", Owner: "openai"}, "Anthropic", "Claude Sonnet 5.5"},
 		{models.Model{Alias: "glm-5"}, "Z.ai", "GLM 5"},
 		// A private alias that reuses a public id belongs to its owner and keeps its id.
@@ -34,6 +34,24 @@ func TestGroupTrustsTheCatalogueOwnerThenReviewedIDsAndNeverAPrefix(t *testing.T
 	} {
 		if g, n := tc.m.Group(), tc.m.DisplayName(); g != tc.group || n != tc.name {
 			t.Errorf("%+v: group %q, name %q; want %q, %q", tc.m, g, n, tc.group, tc.name)
+		}
+	}
+	for _, tc := range []struct{ alias, group, name string }{
+		{"claude-fable-5-1", "Anthropic", "Claude Fable 5.1"},
+		{"claude-fable-5-2", "Anthropic", "Claude Fable 5.2"},
+		{"deepseek-v4.1-flash-1017", "DeepSeek", "DeepSeek V4.1 Flash 1017"},
+		{"gemini-4-carbon", "Google", "Gemini 4 Carbon"},
+		{"gemini-4-hydrogen", "Google", "Gemini 4 Hydrogen"},
+		{"gemini-4-neon", "Google", "Gemini 4 Neon"},
+		{"gpt-6.1-terra", "OpenAI", "GPT-6.1 Terra"},
+		{"gpt-6.2-astra", "OpenAI", "GPT-6.2 Astra"},
+		{"gpt-6.2-sol", "OpenAI", "GPT-6.2 Sol"},
+	} {
+		for _, owner := range []string{"", "openai"} {
+			m := models.Model{Alias: tc.alias, Owner: owner}
+			if g, n := m.Group(), m.DisplayName(); g != tc.group || n != tc.name {
+				t.Errorf("%+v: group %q, name %q; want %q, %q", m, g, n, tc.group, tc.name)
+			}
 		}
 	}
 }
@@ -69,7 +87,7 @@ func TestGroupedPutsPublishersFirstThenRoutingThenUnknown(t *testing.T) {
 	}
 }
 
-// A listing that relays LiteLLM's placeholder owner still groups every reviewed public id; an id that is not
+// A listing with the lowercase "openai" placeholder owner still groups every reviewed public id; an id that is not
 // reviewed, such as a private alias, stays unknown rather than borrowing a publisher.
 func TestEveryReviewedIDHasAPublisherUnderThePlaceholderOwner(t *testing.T) {
 	ids := []string{
@@ -87,6 +105,7 @@ func TestEveryReviewedIDHasAPublisherUnderThePlaceholderOwner(t *testing.T) {
 		"claude-sonnet-5-5",
 		"deepseek-v3.1",
 		"deepseek-v3.2",
+		"deepseek-v4.1-flash",
 		"devstral-2-123b",
 		"private-customer-model",
 		"gemini-3.5-flash-lite",
@@ -98,6 +117,7 @@ func TestEveryReviewedIDHasAPublisherUnderThePlaceholderOwner(t *testing.T) {
 		"glm-4.7",
 		"glm-4.7-flash",
 		"glm-5",
+		"glm-5.3",
 		"gpt-5.4",
 		"gpt-5.5",
 		"gpt-5.6-luna",
