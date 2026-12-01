@@ -372,7 +372,7 @@ a literal native argument vector. Launcher flags such as `--plain` or
 and OMP, `launch` prepends `--model aiven/<alias>` unless the arguments
 already specify a model, provider, help/version flag or management
 subcommand (`update`, `install`, `remove`, `list`, `config`, `plugin`,
-`commit`). For OpenCode, `launch` injects `-m aiven/<alias>` when starting
+`commit`, plus `uninstall` for Pi). For OpenCode, `launch` injects `-m aiven/<alias>` when starting
 interactively or immediately after `run` unless a model, provider or
 help/version flag is already present, leaving other subcommands (`models`,
 `auth`, `serve`, …) untouched. In all three tools, `<alias>` is the model

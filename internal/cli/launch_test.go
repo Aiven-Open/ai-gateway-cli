@@ -782,4 +782,13 @@ func TestNativeManagementCommandsGetNoModel(t *testing.T) {
 			}
 		}
 	}
+	// OMP has no uninstall subcommand, so a prompt starting with uninstall still receives --model.
+	s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+	if r := s.setupAndLaunch("omp", "uninstall", "the", "package"); r.code != 0 {
+		t.Fatalf("omp uninstall prompt: %s", r.stderr)
+	}
+	want := []string{"omp", "--model", "aiven/claude-sonnet", "uninstall", "the", "package"}
+	if got := s.launched().argv; !slices.Equal(got, want) {
+		t.Errorf("omp uninstall prompt: argv %q, want %q", got, want)
+	}
 }
