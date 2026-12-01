@@ -820,6 +820,8 @@ func TestSetupSendsTimedOutCheckOnce(t *testing.T) {
 			func(t *testing.T) {
 				t.Parallel()
 				g := newGatewayDouble(t)
+				release := make(chan struct{})
+				t.Cleanup(func() { close(release) })
 				var posts atomic.Int32
 				base := g.Config.Handler
 				g.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -832,10 +834,7 @@ func TestSetupSendsTimedOutCheckOnce(t *testing.T) {
 						w.WriteHeader(http.StatusOK)
 						w.(http.Flusher).Flush()
 					}
-					select {
-					case <-r.Context().Done():
-					case <-time.After(5 * time.Second):
-					}
+					<-release
 				})
 				s := newSession(t, g).stdin(keyValid)
 				client := *g.Client()
