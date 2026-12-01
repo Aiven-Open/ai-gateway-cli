@@ -150,7 +150,7 @@ func TestSetupSummaryNamesEachOutcomeAndItsRecovery(t *testing.T) {
 	}{
 		{
 			name: "configured", args: []string{"--yes"},
-			want:   []string{"Setup complete\n", "  Codex       configured\n", "Start a session\n  aiven-ai-gateway launch codex\n    Default model: gpt-sol\n", "Or start the native tool directly\n  codex -p aiven\n"},
+			want:   []string{"Setup complete\n", "  Codex       configured\n", "Start a session\n  aiven-ai-gateway codex\n    Default model: gpt-sol\n", "Or start the native tool directly\n  codex -p aiven\n"},
 			absent: []string{"Needs attention", "Configure later", "Optional bash/zsh shortcuts", "alias ", "# gpt-sol"},
 		},
 		{
@@ -309,7 +309,7 @@ func TestDirectModelCommandNeedsPortableLiteral(t *testing.T) {
 	for _, tool := range []string{"pi", "opencode", "omp"} {
 		s := newSession(t, newGatewayDouble(t)).loggedIn(keyPercent)
 		r := s.run("setup", tool, "--yes")
-		if r.code != 0 || !strings.Contains(r.stderr, "aiven-ai-gateway launch "+tool) {
+		if r.code != 0 || !strings.Contains(r.stderr, "aiven-ai-gateway "+tool) {
 			t.Fatalf("%s: exit %d, stderr %q", tool, r.code, r.stderr)
 		}
 		direct := strings.Contains(r.stderr, "aiven/glm%PATH%")
@@ -333,7 +333,7 @@ func TestStartSessionLinesCarryNoModelArgument(t *testing.T) {
 		lines[0],
 	); !slices.Equal(
 		got,
-		[]string{"aiven-ai-gateway", "launch", "claude"},
+		[]string{"aiven-ai-gateway", "claude"},
 	) {
 		t.Errorf("copied line %q runs %q", lines[0], got)
 	}

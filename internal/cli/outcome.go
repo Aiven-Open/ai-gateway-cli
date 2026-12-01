@@ -33,6 +33,8 @@ type presenter struct {
 	ui ui
 	// inline is the terminal's choice list, or nil when plain numbered prompts are required.
 	inline selector
+	// cmd is the launcher as the user ran it, for the commands setup tells them to run.
+	cmd string
 }
 
 func newPresenter(env config.Env, deps Deps, plain bool) presenter {
@@ -40,6 +42,7 @@ func newPresenter(env config.Env, deps Deps, plain bool) presenter {
 	p := presenter{
 		ui: newUIWithEnv(deps.Stderr, deps.Term.StderrTTY, deps.Term.StderrWidth, plain, env.Environ),
 	}
+	p.cmd = deps.command()
 	if sel, ok := deps.Prompter.(selector); ok && !plain && deps.Term.StdinTTY && deps.Term.StderrTTY {
 		p.inline = sel
 	}
@@ -228,7 +231,7 @@ func (r *setupRun) finish() int {
 	if len(ready) > 0 {
 		u.heading("Start a session")
 		for _, o := range ready {
-			u.command(2, "aiven-ai-gateway launch "+o.tool)
+			u.command(2, r.p.cmd+" "+o.tool)
 			// The model goes on a line of its own: a copied command line must not pass it to the tool.
 			if o.resolvedModel != "" && safe(o.resolvedModel) == o.resolvedModel {
 				u.note(4, "Default model: "+o.resolvedModel)
@@ -263,7 +266,7 @@ func (r *setupRun) finish() int {
 						"contains terminal controls.")
 					u.line(
 						2,
-						"Use aiven-ai-gateway launch "+entry.outcome.tool+" instead; its arguments remain literal.",
+						"Use "+r.p.cmd+" launch "+entry.outcome.tool+" instead; its arguments remain literal.",
 					)
 				} else if entry.outcome.tool == "claude" {
 					showedClaude = true
@@ -278,7 +281,7 @@ func (r *setupRun) finish() int {
 	if len(later) > 0 {
 		u.heading("Configure later")
 		for _, o := range later {
-			u.command(2, "aiven-ai-gateway setup "+o.tool)
+			u.command(2, r.p.cmd+" setup "+o.tool)
 		}
 	}
 	if len(attention) > 0 {
@@ -287,7 +290,7 @@ func (r *setupRun) finish() int {
 			if o.status == statusPartial {
 				u.line(2, "Review the written files and recovery copies for "+toolLabel(o.tool)+", then run:")
 			}
-			u.command(2, "aiven-ai-gateway setup "+o.tool)
+			u.command(2, r.p.cmd+" setup "+o.tool)
 		}
 	}
 	return code

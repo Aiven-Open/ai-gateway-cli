@@ -17,7 +17,7 @@ import (
 
 const (
 	keyPrompt   = "Paste your gateway key: "
-	consoleHint = "Create a key in Aiven Console and run: aiven-ai-gateway login"
+	consoleHint = "Create a key in Aiven Console and run: "
 )
 
 // login lists the key's models and saves it. It sends no inference request and configures no harness.
@@ -41,7 +41,7 @@ func login(ctx context.Context, env config.Env, deps Deps) int {
 	p.passed("saved to " + where)
 	p.ui.line(2, "Login checked model access only: no inference request was sent and no tool")
 	p.ui.line(2, "was configured. Configure one before launching it:")
-	p.ui.command(4, "aiven-ai-gateway setup <harness>")
+	p.ui.command(4, deps.command()+" setup <harness>")
 	stdoutPlain := deps.Term.NoVT || deps.Term.StdoutNoVT
 	renderModels(
 		newUI(
@@ -115,7 +115,7 @@ func readKey(deps Deps, prompt string) (string, error) {
 func failGateway(deps Deps, err error) int {
 	if errors.Is(err, gateway.ErrUnauthorized) || errors.Is(err, gateway.ErrNoModels) {
 		// A gateway message may end its own sentence.
-		return fail(deps, strings.TrimSuffix(err.Error(), ".")+". "+consoleHint)
+		return fail(deps, strings.TrimSuffix(err.Error(), ".")+". "+consoleHint+deps.command()+" login")
 	}
 	return fail(deps, err.Error())
 }

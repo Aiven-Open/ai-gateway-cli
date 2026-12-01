@@ -36,11 +36,11 @@ var errNotGranted = errors.New("which this key does not grant")
 func notGranted(path, model string, table []models.Model) error {
 	model = shownModel(model)
 	if alias := models.ProviderAlias(table, model); alias != "" {
-		return fmt.Errorf("%s selects %s, %w (try %s; aiven-ai-gateway models lists granted "+
+		return fmt.Errorf("%s selects %s, %w (try %s; the models command lists granted "+
 			"models), then update it or rerun setup interactively", path, model, errNotGranted, alias)
 	}
 	return fmt.Errorf("%s selects %s, %w; choose a granted model there "+
-		"(aiven-ai-gateway models lists them), then rerun setup", path, model, errNotGranted)
+		"(the models command lists them), then rerun setup", path, model, errNotGranted)
 }
 
 type probeKey struct {

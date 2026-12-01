@@ -47,7 +47,8 @@ func splitLaunch(args []string) (before []string, tool string, native []string) 
 	return args, "", nil
 }
 
-func parseLaunch(args []string) (launchOptions, error) {
+// parseLaunch reads launch's arguments; cmd is the launcher as the user ran it, for the hint in its error.
+func parseLaunch(args []string, cmd string) (launchOptions, error) {
 	before, tool, native := splitLaunch(args)
 	o := launchOptions{tool: tool, native: native}
 	for _, a := range before {
@@ -56,13 +57,13 @@ func parseLaunch(args []string) (launchOptions, error) {
 			continue
 		}
 		return launchOptions{}, errors.New("launch: pass launcher flags before one harness, " +
-			"or put native arguments after -- when picking a harness. Run: aiven-ai-gateway launch --help")
+			"or put native arguments after -- when picking a harness. Run: " + cmd + " launch --help")
 	}
 	return o, nil
 }
 
 func launchCommand(ctx context.Context, args []string, env config.Env, deps Deps) int {
-	o, err := parseLaunch(args)
+	o, err := parseLaunch(args, deps.command())
 	if err != nil {
 		return fail(deps, err.Error())
 	}
@@ -84,7 +85,7 @@ func launchCommand(ctx context.Context, args []string, env config.Env, deps Deps
 	if _, err := deps.Runner.LookPath(tool); err != nil {
 		return fail(
 			deps,
-			tool+" is required but not installed; install it, then run aiven-ai-gateway setup "+tool,
+			tool+" is required but not installed; install it, then run "+deps.command()+" setup "+tool,
 		)
 	}
 	if err := moved(env, tool); err != nil {
@@ -176,7 +177,10 @@ func launchTable(
 	}
 	if bin == "opencode" {
 		if _, err := os.Stat(creds.Path(env.UserHome, env.BaseURL)); err != nil {
-			return fail(deps, "OpenCode requires a key saved for this gateway. Run: aiven-ai-gateway login")
+			return fail(
+				deps,
+				"OpenCode requires a key saved for this gateway. Run: "+deps.command()+" login",
+			)
 		}
 	}
 	key, table, code := grantedModels(ctx, bin, env, deps, p)
@@ -215,7 +219,7 @@ func launchTable(
 func setupRequired(deps Deps, tool string, err error) int {
 	return fail(
 		deps,
-		tool+" setup is missing or incompatible: "+err.Error()+". Run: aiven-ai-gateway setup "+tool,
+		tool+" setup is missing or incompatible: "+err.Error()+". Run: "+deps.command()+" setup "+tool,
 	)
 }
 
@@ -236,7 +240,7 @@ func grantedModels(
 	if err != nil {
 		return "", nil, fail(deps, err.Error())
 	} else if key == "" {
-		return "", nil, fail(deps, "no key stored. Run: aiven-ai-gateway login")
+		return "", nil, fail(deps, "no key stored. Run: "+deps.command()+" login")
 	}
 	table, err := fetchCatalogue(ctx, deps.gateway(env.BaseURL), key, p)
 	if err != nil {
@@ -254,7 +258,7 @@ func launch(plan harness.Plan, env config.Env, deps Deps, p presenter) int {
 	childEnv := make([]string, 0, len(env.Environ))
 	for _, kv := range env.Environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if !config.SameVar(name, creds.EnvVar) {
+		if !config.SameVar(name, creds.EnvVar) && !config.SameVar(name, InvokedAsVar) {
 			childEnv = append(childEnv, kv)
 		}
 	}

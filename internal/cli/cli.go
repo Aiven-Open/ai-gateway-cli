@@ -20,6 +20,10 @@ func Run(ctx context.Context, args []string, env config.Env, deps Deps) int {
 	if handled, code := Informational(args, env.Environ, deps); handled {
 		return code
 	}
+	// A harness name is short for launch.
+	if slices.Contains(toolNames, args[0]) {
+		return launchCommand(ctx, args, env, deps)
+	}
 	switch args[0] {
 	case "--version", "version":
 		_, _ = fmt.Fprint(deps.Stdout, formatVersion(deps.Build))
@@ -35,7 +39,7 @@ func Run(ctx context.Context, args []string, env config.Env, deps Deps) int {
 	case "logout":
 		return logout(env, deps)
 	default:
-		return fail(deps, "unknown command. Run: aiven-ai-gateway --help")
+		return fail(deps, "unknown command. Run: "+deps.command()+" --help")
 	}
 }
 
@@ -51,46 +55,52 @@ func Informational(args, environ []string, deps Deps) (bool, int) {
 		writeHelp(deps, environ, plain)
 		return true, 0
 	}
+	if handled, code := rejectedForm(args, deps); handled {
+		return true, code
+	}
+	cmd := args[0]
+	if cmd == "--version" || cmd == "version" || slices.Contains(toolNames, cmd) {
+		return false, 0
+	}
+	if !slices.Contains(commandNames, cmd) {
+		return true, fail(deps, "unknown command. Run: "+deps.command()+" --help")
+	}
+	return checkCommandArgs(cmd, args[1:], environ, deps)
+}
+
+// rejectedForm refuses a key on the command line and the commands that were removed.
+func rejectedForm(args []string, deps Deps) (bool, int) {
 	head, _, _ := strings.Cut(args[0], "=")
-	if head == "--key" || head == "--api-key" {
+	switch {
+	case head == "--key" || head == "--api-key":
 		return true, fail(
 			deps,
 			"do not pass API keys on the command line; use login or setup --key-stdin",
 		)
-	}
-	cmd := args[0]
-	if cmd == "--version" || cmd == "version" {
-		return false, 0
-	}
-	if cmd == "connect" {
-		return true, fail(deps, "connect was removed. Run: aiven-ai-gateway setup <harness>")
-	}
-	if cmd == "omp" && len(args) > 1 && args[1] == "init" {
+	case args[0] == "connect":
+		return true, fail(deps, "connect was removed. Run: "+deps.command()+" setup <harness>")
+	case args[0] == "omp" && len(args) > 1 && args[1] == "init":
 		return true, fail(deps, "omp init was removed; existing project files are left as they are. "+
-			"Run: aiven-ai-gateway setup omp")
+			"Run: "+deps.command()+" setup omp")
 	}
-	if slices.Contains(toolNames, cmd) {
-		return true, fail(deps, "session shortcut removed. Run: aiven-ai-gateway launch "+cmd)
-	}
-	if !slices.Contains([]string{"launch", "setup", "login", "logout", "models"}, cmd) {
-		return true, fail(deps, "unknown command. Run: aiven-ai-gateway --help")
-	}
+	return false, 0
+}
+
+// checkCommandArgs answers --help for a known command and rejects arguments it would not accept; rest follows cmd.
+func checkCommandArgs(cmd string, rest, environ []string, deps Deps) (bool, int) {
 	var before []string
 	if cmd == "launch" {
-		before, _, _ = splitLaunch(args[1:])
-		plain = slices.Contains(before, "--plain")
+		before, _, _ = splitLaunch(rest)
 	} else {
-		before, _, _ = splitNative(args[1:])
+		before, _, _ = splitNative(rest)
 	}
-	for _, a := range before {
-		if a == "--help" || a == "-h" {
-			writeHelp(deps, environ, plain)
-			return true, 0
-		}
+	if slices.ContainsFunc(before, func(a string) bool { return a == "--help" || a == "-h" }) {
+		writeHelp(deps, environ, slices.Contains(before, "--plain"))
+		return true, 0
 	}
 	switch cmd {
 	case "setup":
-		if o, err := parseSetup(args[1:]); err != nil {
+		if o, err := parseSetup(rest, deps.command()); err != nil {
 			return true, fail(deps, err.Error())
 		} else if o.tool == "" && deps.Prompter == nil {
 			return true, fail(
@@ -99,14 +109,14 @@ func Informational(args, environ []string, deps Deps) (bool, int) {
 			)
 		}
 	case "launch":
-		if o, err := parseLaunch(args[1:]); err != nil {
+		if o, err := parseLaunch(rest, deps.command()); err != nil {
 			return true, fail(deps, err.Error())
 		} else if o.tool == "" && deps.Prompter == nil {
 			return true, fail(deps, "launch: a harness is required without a terminal")
 		}
 	case "login", "logout", "models":
-		if len(args) != 1 {
-			return true, fail(deps, cmd+": unexpected argument. Run: aiven-ai-gateway --help")
+		if len(rest) != 0 {
+			return true, fail(deps, cmd+": unexpected argument. Run: "+deps.command()+" --help")
 		}
 	}
 	return false, 0
@@ -140,6 +150,10 @@ type helpCommand struct {
 }
 
 var helpCommands = []helpCommand{
+	{"<harness>", "[native args]", []string{
+		"Start a configured tool, the same as launch <harness>. Arguments after",
+		"the harness name go to the tool unchanged.",
+	}},
 	{
 		"setup",
 		"[harness] [--key-stdin] [-y|--yes] [--plain]",
@@ -186,7 +200,7 @@ func writeHelp(deps Deps, environ []string, plain bool) {
 		nil,
 		plain || stdoutPlain || plainRequested(environ),
 	)
-	u.printf("%s aiven-ai-gateway <command> [args]\n", u.paint(bold, "usage:"))
+	u.printf("%s %s <command> [args]\n", u.paint(bold, "usage:"), deps.command())
 	u.heading("Commands")
 	for _, c := range helpCommands {
 		head := "  " + u.paint(bold+";"+cyan, c.name)

@@ -43,9 +43,9 @@ The `npm` job in the same workflow publishes `@aivenio/ai-gateway` and its seven
 the tap and the signing secrets exist the Homebrew job fails while the `npm` job publishes.
 
 The job prepares all eight packages at the tag's version, inspects the archives and runs the install
-smoke check, and only then publishes: the seven native packages first, then the wrapper, each with
+smoke check, which also covers the `avn-aig` shim, and only then publishes: the seven native packages first, then the wrapper, each with
 provenance. A prerelease tag (`-rc.N`) is published under the `next` dist-tag and leaves `latest`
-alone, so `npx @aivenio/ai-gateway@next` runs the candidate.
+alone, so `npx -p @aivenio/ai-gateway@next avn-aig` runs the candidate.
 
 A published version is never replaced. On a rerun, a package whose published integrity equals the
 rebuilt tarball's is skipped, so a run that failed midway is finished by rerunning it; a package
@@ -98,7 +98,7 @@ spctl --assess --type open --context context:primary-signature --verbose=4 ./aiv
 The same tags publish to npm. After the rc, check on a clean Mac, a Linux machine and Windows:
 
 ```sh
-npx @aivenio/ai-gateway@next --version
+npx -p @aivenio/ai-gateway@next avn-aig --version
 ```
 
 The npm macOS binaries are not signed with the Developer ID; the rc shows whether Gatekeeper accepts them.
