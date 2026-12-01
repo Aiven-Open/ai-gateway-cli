@@ -937,7 +937,7 @@ func TestClaudeSetupWithAivenDefaultRefusesUngrantedNativeModel(t *testing.T) {
 			r := s.run("setup", "claude", "--key-stdin", "--plain")
 			native := filepath.Join(s.fakeHome, ".claude", "settings.json")
 			text, _ := os.ReadFile(native)
-			if r.code != 1 || !strings.Contains(r.stderr, tc.says) || !strings.Contains(r.stderr, native) {
+			if r.code != 1 || !strings.Contains(r.stderr, "~/.claude/settings.json "+tc.says) {
 				t.Fatalf("exit %d, want 1, %q and %s in:\n%s", r.code, tc.says, native, r.stderr)
 			}
 			if string(text) != tc.native || !slices.Equal(s.homeFiles(), before) {

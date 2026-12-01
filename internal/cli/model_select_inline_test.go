@@ -508,9 +508,9 @@ func TestSetupClaudeLauncherUsesExplicitSetupChoice(t *testing.T) {
 	}
 }
 
-// Unattended `--yes` setup must refuse an ungranted project .claude/settings.json model even when
-// dedicated aiven.settings.json has a granted env.ANTHROPIC_MODEL that would otherwise mask it.
-func TestUnattendedSetupRefusesProjectClaudeConflictMaskedByDedicatedEnv(t *testing.T) {
+// Unattended `--yes` setup carries on past an ungranted project .claude/settings.json model even when
+// dedicated aiven.settings.json has a granted env.ANTHROPIC_MODEL that would otherwise mask it, probing the granted one.
+func TestUnattendedSetupContinuesPastProjectClaudeConflictMaskedByDedicatedEnv(t *testing.T) {
 	t.Parallel()
 	srv, probes := inlineGateway(t, multiModelTestCatalogue)
 	env, home := inlineSetupEnv(t, srv.URL)
@@ -530,13 +530,10 @@ func TestUnattendedSetupRefusesProjectClaudeConflictMaskedByDedicatedEnv(t *test
 	deps.HTTP = srv.Client()
 	code := Run(t.Context(), []string{"setup", "claude", "--yes"}, env, deps)
 	_, keyErr := os.Stat(creds.Path(home, srv.URL))
-	if code == 0 || !os.IsNotExist(keyErr) || len(probes()) != 0 {
-		t.Errorf(
-			"unattended setup exit=%d, keyErr=%v, probes=%v; want refusal with no key or probes",
-			code,
-			keyErr,
-			probes(),
-		)
+	if got := probes()["/v1/messages"]; code != 0 || keyErr != nil ||
+		!slices.Equal(got, []string{"claude-sonnet-5-5"}) {
+		t.Errorf("unattended setup exit=%d, keyErr=%v, probes=%v; want 0, key saved, [claude-sonnet-5-5]",
+			code, keyErr, probes())
 	}
 }
 
@@ -1751,5 +1748,22 @@ func TestCustomizeHubSanitizesDraftLabels(t *testing.T) {
 	}
 	if got, want := sel.asked[0].options[0].detail, "evil[31mmodel"; got != want {
 		t.Errorf("hub detail %q, want %q", got, want)
+	}
+}
+
+// A key pasted into a model field by mistake is not printed back in setup's messages about that field.
+func TestModelShapedLikeKeyIsHiddenInSetupMessages(t *testing.T) {
+	t.Parallel()
+	key := "AVNS_" + strings.Repeat("a", 24)
+	c := configuredModel{overrideFile: "/p/.claude/settings.local.json", overrideModel: key}
+	env := config.Env{UserHome: "/home/u"}
+	for name, got := range map[string]string{
+		"warning": projectOverrideWarning(env, "claude", c),
+		"note":    projectOverrideNote(env, "avn-aig", c),
+		"refusal": notGranted(env.UserHome, "/p/settings.json", key, nil).Error(),
+	} {
+		if strings.Contains(got, key) || !strings.Contains(got, "<redacted>") {
+			t.Errorf("%s printed the key: %q", name, got)
+		}
 	}
 }

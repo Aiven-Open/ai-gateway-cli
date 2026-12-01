@@ -61,15 +61,54 @@ func effectiveToolSelection(
 }
 
 type configuredModel struct {
-	present      bool
-	granted      bool
-	unrepairable bool
-	file         string
-	setting      string
-	model        string
+	present bool
+	granted bool
+	file    string
+	setting string
+	model   string
+	// overrideFile and overrideModel are a project Claude file's ungranted model, which setup never writes.
+	overrideFile  string
+	overrideModel string
 }
 
+func (c configuredModel) overridden() bool { return c.overrideFile != "" }
+
+// projectOverrideWarning is the models-step line for a project file that selects a model the key does not grant.
+func projectOverrideWarning(env config.Env, tool string, c configuredModel) string {
+	return fmt.Sprintf(
+		"%s: this folder has its own settings in %s. They select %s, which this key does not grant. "+
+			"Setup does not change project files.",
+		toolLabel(tool),
+		safe(shortHomePath(env.UserHome, c.overrideFile)),
+		shownModel(c.overrideModel),
+	)
+}
+
+// projectOverrideNote is kept on the tool's outcome line; cmd is the launcher as the user ran it.
+func projectOverrideNote(env config.Env, cmd string, c configuredModel) string {
+	return fmt.Sprintf("this folder has its own settings in %s that select %s, which this key does "+
+		"not grant; %s claude ignores that model, plain claude started here uses it",
+		safe(shortHomePath(env.UserHome, c.overrideFile)), shownModel(c.overrideModel), cmd)
+}
+
+// inspectConfiguredModel is the model tool is configured with, and for Claude Code the ungranted model a project
+// file selects beside it: setup cannot repair that file, so it is carried alongside and not as the configured model.
 func inspectConfiguredModel(
+	tool string,
+	env config.Env,
+	table []models.Model,
+	snapshot, plan0 harness.Plan,
+) configuredModel {
+	c := configuredIn(tool, env, table, snapshot, plan0)
+	if tool == "claude" {
+		if path, alias, _, bad := claude.ProjectUngranted(table, env.UserHome, env.WorkDir); bad {
+			c.overrideFile, c.overrideModel = path, alias
+		}
+	}
+	return c
+}
+
+func configuredIn(
 	tool string,
 	env config.Env,
 	table []models.Model,
@@ -121,22 +160,6 @@ func inspectConfiguredModel(
 		for _, f := range snapshot.Files {
 			snapByPath[f.Path] = f
 		}
-		// Check read-only project layers first: an ungranted project model cannot be repaired by setup,
-		// even when an ungranted user-level ANTHROPIC_MODEL would otherwise mask it during Effective resolution.
-		if projPath, projAlias, projSetting, bad := claude.ProjectUngranted(
-			table,
-			env.UserHome,
-			env.WorkDir,
-		); bad {
-			return configuredModel{
-				present:      true,
-				granted:      false,
-				unrepairable: true,
-				file:         projPath,
-				setting:      projSetting,
-				model:        projAlias,
-			}
-		}
 		// Check effective layered model (covers dedicated, ~/.claude/settings.json and project layers).
 		if effPath, effAlias, effSetting, err := claude.Effective(
 			table,
@@ -148,12 +171,11 @@ func inspectConfiguredModel(
 			_, granted := models.Find(table, effAlias)
 			if !granted {
 				return configuredModel{
-					present:      true,
-					granted:      false,
-					unrepairable: claude.IsProjectPath(env.UserHome, env.WorkDir, effPath),
-					file:         effPath,
-					setting:      cmp.Or(effSetting, "model"),
-					model:        effAlias,
+					present: true,
+					granted: false,
+					file:    effPath,
+					setting: cmp.Or(effSetting, "model"),
+					model:   effAlias,
 				}
 			}
 			if effPath != "" && effSetting != "" {
@@ -232,13 +254,20 @@ func toolBadge(
 	if existing.present && !existing.granted {
 		return fmt.Sprintf(
 			"! ungranted: %s in %s",
-			safe(existing.model),
-			shortHomePath(env.UserHome, existing.file),
+			shownModel(existing.model),
+			safe(shortHomePath(env.UserHome, existing.file)),
+		)
+	}
+	if existing.overridden() {
+		return fmt.Sprintf(
+			"! ungranted: %s in %s",
+			shownModel(existing.overrideModel),
+			safe(shortHomePath(env.UserHome, existing.overrideFile)),
 		)
 	}
 	// A launcher tool's model is only a saved preference, which says nothing about its files; Ready below does.
 	if existing.present && existing.granted && !isLauncherPrefTool(tool) {
-		return fmt.Sprintf("configured (%s)", safe(existing.model))
+		return fmt.Sprintf("configured (%s)", shownModel(existing.model))
 	}
 	switch tool {
 	case "pi":
@@ -364,7 +393,7 @@ func selectMultiToolModels(
 				toolLabel(t.out.tool),
 				shortHomePath(env.UserHome, t.existing.file),
 				t.existing.setting,
-				t.existing.model,
+				shownModel(t.existing.model),
 			))
 		}
 		if allFixable && len(fixParts) > 0 {
@@ -430,7 +459,7 @@ func selectMultiToolModels(
 	chosen := items[pickedIdx]
 	if chosen.refuse {
 		c0 := conflicted[0]
-		return multiModelDecision{}, notGranted(c0.existing.file, c0.existing.model, table)
+		return multiModelDecision{}, notGranted(env.UserHome, c0.existing.file, c0.existing.model, table)
 	}
 	if chosen.customize {
 		return multiModelDecision{customize: true}, nil
@@ -494,11 +523,11 @@ func selectCustomizeHub(
 			}
 			detail = fmt.Sprintf(
 				"! ungranted: %s in %s",
-				safe(t.existing.model),
+				shownModel(t.existing.model),
 				shortHomePath(env.UserHome, t.existing.file),
 			)
 		case t.existing.present && t.existing.granted:
-			detail = safe(t.existing.model) + " (current)"
+			detail = shownModel(t.existing.model) + " (current)"
 		default:
 			detail = safe(defaultToolPreviewModel(t.out.tool, env, table)) + " (default)"
 		}
@@ -667,7 +696,7 @@ func buildModelMenu(
 	if existing.present && existing.granted {
 		items = append(items, modelMenuItem{
 			option: option{
-				label:  fmt.Sprintf("Keep current (%s)", safe(existing.model)),
+				label:  fmt.Sprintf("Keep current (%s)", shownModel(existing.model)),
 				detail: "leave current model unchanged",
 			},
 		})
@@ -728,7 +757,7 @@ func selectToolModel(
 ) (harness.ModelSelection, string, error) {
 	if existing.present && !existing.granted {
 		p.ui.railWarn(fmt.Sprintf("%s: %s (%s) selects %s, which this key does not grant.",
-			toolLabel(tool), existing.file, existing.setting, existing.model))
+			toolLabel(tool), existing.file, existing.setting, shownModel(existing.model)))
 	}
 	if tool == "claude" {
 		return selectClaudeModels(deps, p, env, table, existing, index, total, allowBack)
@@ -748,7 +777,12 @@ func selectToolModel(
 		}
 		chosen := items[pickedIdx]
 		if chosen.refuse {
-			return harness.ModelSelection{}, "", notGranted(existing.file, existing.model, table)
+			return harness.ModelSelection{}, "", notGranted(
+				env.UserHome,
+				existing.file,
+				existing.model,
+				table,
+			)
 		}
 		if !chosen.custom {
 			return chosen.sel, chosen.option.label, nil
@@ -938,7 +972,7 @@ func selectDirectInvocation(
 				detail: yesDetail,
 			},
 			{
-				label:  fmt.Sprintf("No — only via '"+p.cmd+" launch %s'", tool),
+				label:  fmt.Sprintf("No — only via '"+p.cmd+" %s'", tool),
 				detail: "keeps existing " + nativeFile + " default",
 			},
 		}
@@ -964,7 +998,7 @@ func selectDirectInvocation(
 			detail: "running tools directly uses Aiven automatically",
 		},
 		{
-			label:  "No — only via '" + p.cmd + " launch'",
+			label:  "No — only via '" + p.cmd + " <tool>'",
 			detail: "keeps your current defaults",
 		},
 		{
@@ -1090,7 +1124,7 @@ func selectDirectPerTool(
 			}
 		}
 		if len(names) == 0 {
-			return "via '" + p.cmd + " launch <tool>'", nil
+			return "via '" + p.cmd + " <tool>'", nil
 		}
 		return strings.Join(names, ", ") + " directly", nil
 	}
@@ -1130,7 +1164,7 @@ func selectDirectPerTool(
 			}
 		}
 		if len(names) == 0 {
-			return "via '" + p.cmd + " launch <tool>'", nil
+			return "via '" + p.cmd + " <tool>'", nil
 		}
 		return strings.Join(names, ", ") + " directly", nil
 	}
