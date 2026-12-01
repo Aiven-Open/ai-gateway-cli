@@ -373,7 +373,7 @@ func (s *setupSession) inspectCandidates() {
 		t.plan = plan0
 		t.nativeFile = nativeFileOf(t.snapshot, plan0)
 		t.existing = inspectConfiguredModel(t.out.tool, s.env, s.table, t.snapshot, plan0)
-		t.badge = toolBadge(t.out.tool, s.env, s.table, t.existing)
+		t.badge = toolBadge(t.out.tool, s.env, t.existing)
 		if t.existing.overridden() {
 			t.out.note = projectOverrideNote(s.env, s.p.cmd, t.existing)
 		}
