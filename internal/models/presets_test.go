@@ -168,6 +168,19 @@ func TestPresetsFilterAndResolveByGrantedCatalogue(t *testing.T) {
 		}
 	})
 
+	t.Run("Anthropic preset prefers curated fable order over opus", func(t *testing.T) {
+		t.Parallel()
+		p, ok := models.FindPreset([]models.Model{
+			{Alias: "claude-opus-5-5"},
+			{Alias: "claude-sonnet-5-5"},
+			{Alias: "claude-fable-5-2"},
+		}, models.PresetAnthropic)
+		if !ok || p.Main != "claude-sonnet-5-5" || p.Opus != "claude-opus-5-5" ||
+			p.Fable != "claude-fable-5-2" {
+			t.Fatalf("Anthropic with fable-5-2 = %+v, %v", p, ok)
+		}
+	})
+
 	t.Run(
 		"Open-weight preset falls back Haiku slot to Main when no fast model granted",
 		func(t *testing.T) {

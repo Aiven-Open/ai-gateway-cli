@@ -86,7 +86,7 @@ func FindPreset(ms []Model, id PresetID) (Preset, bool) {
 	case PresetAnthropic:
 		own := claudeModels(ms)
 		// A granted Claude model outside the curated orders still keeps Claude Code on Claude.
-		return anthropicPreset(own, FirstAlias(own))
+		return anthropicPreset(own)
 	case PresetOpenAI:
 		main := openAIMain(ms)
 		if main == "" {
@@ -179,20 +179,20 @@ func OpenWeightOrFirst(ms []Model) string {
 	return FirstAlias(ms)
 }
 
-// anthropicPreset is the Anthropic preset from the curated orders over ms, with fallback as the main model when
-// none of them is granted; false when there is no main model.
-func anthropicPreset(ms []Model, fallback string) (Preset, bool) {
+// anthropicPreset is the Anthropic preset from the curated orders over ms, falling back to
+// FirstAlias(ms) when none of them is granted; false when ms is empty.
+func anthropicPreset(ms []Model) (Preset, bool) {
 	sonnet := FirstGranted(ms, anthropicSonnetOrder...)
 	opus := FirstGranted(ms, anthropicOpusOrder...)
 	haiku := FirstGranted(ms, anthropicHaikuOrder...)
-	main := cmp.Or(sonnet, opus, haiku, fallback)
+	main := cmp.Or(sonnet, opus, haiku, FirstAlias(ms))
 	if main == "" {
 		return Preset{}, false
 	}
 	opus = cmp.Or(opus, main)
 	sonnet = cmp.Or(sonnet, main)
 	haiku = cmp.Or(haiku, main)
-	fable := cmp.Or(FirstGranted(ms, "claude-opus-5-5", "claude-fable"), opus, main)
+	fable := cmp.Or(FirstGranted(ms, anthropicFableOrder...), opus, main)
 	return Preset{
 		ID:     PresetAnthropic,
 		Name:   "Anthropic",
@@ -203,10 +203,6 @@ func anthropicPreset(ms []Model, fallback string) (Preset, bool) {
 		Fable:  fable,
 	}, true
 }
-
-// CuratedAnthropic is the Anthropic preset from the curated orders alone, whoever owns the models,
-// for callers that drop a model another vendor owns themselves.
-func CuratedAnthropic(ms []Model) (Preset, bool) { return anthropicPreset(ms, "") }
 
 // IsClaude reports whether m is an Anthropic model: the catalogue files it under Anthropic, or its
 // publisher is missing or not one the CLI has reviewed and the alias starts with claude-, in any
