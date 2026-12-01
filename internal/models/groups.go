@@ -119,6 +119,22 @@ var owners = map[string]string{
 	"zhipu":      "Z.ai",
 }
 
+// knownPublisher reports whether group is an owner the reviewed lists name, as opposed to one a catalogue states that
+// the CLI has not reviewed.
+func knownPublisher(group string) bool {
+	for _, pub := range owners {
+		if pub == group {
+			return true
+		}
+	}
+	for _, k := range known {
+		if k.publisher == group {
+			return true
+		}
+	}
+	return false
+}
+
 // DisplayName is the catalogue's display name, else the reviewed name for a known id, else the id itself.
 func (m Model) DisplayName() string {
 	if m.Name != "" {

@@ -457,3 +457,69 @@ func TestSetupGeminiPresetDefaultsToNeon(t *testing.T) {
 		t.Fatalf("exit %d, stderr:\n%s", r.code, r.stderr)
 	}
 }
+
+// Mutant: FindPreset takes the first alias of the whole catalogue, or sonnet from unfiltered models.
+func TestClaudeDefaultFollowsCatalogueOwnership(t *testing.T) {
+	for key, want := range map[string]string{
+		keyOwnedFable:    "claude-fable-5-2",
+		keyPrivateSonnet: "claude-haiku-5-5",
+		// An owner no reviewed list names keeps its Claude id. Mutant: IsClaude refuses unreviewed owners.
+		keyUnreviewedOwner: "claude-sonnet-5-5",
+	} {
+		s := newSession(t, newGatewayDouble(t)).loggedIn(key)
+		if r := s.run("setup", "claude", "--yes"); r.code != 0 {
+			t.Fatalf("%s: exit %d, stderr %q", key, r.code, r.stderr)
+		}
+		path := filepath.Join(s.fakeHome, filepath.FromSlash(claude.SettingsFile))
+		got, _ := readJSON(t, path)["model"].(string)
+		if got != want {
+			t.Errorf("%s: default model %q, want %q", key, got, want)
+		}
+	}
+}
+
+// A saved launcher preference does not make a tool with no Aiven config files read as configured, yet its model
+// is still offered as Keep current.
+// Mutant: toolBadge returns configured for any present, granted existing model whatever the tool.
+func TestSavedPreferenceAloneLeavesBadgeNew(t *testing.T) {
+	s := newSession(t, newGatewayDouble(t)).loggedIn(keyProduction)
+	s.runner.missing = []string{"opencode", "codex", "claude", "omp"}
+	prefs := map[string]string{"pi": "deepseek-v3.2"}
+	if err := config.SaveModelPrefs(s.fakeHome, s.env.BaseURL, prefs, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.deps.Prompter = &scriptedPrompter{answers: []string{"pi", "", "n", "1"}}
+	r := s.run("setup", "--plain")
+	if !strings.Contains(r.stderr, "Pi (pi) — new\n") ||
+		strings.Contains(r.stderr, "Pi (pi) — configured") {
+		t.Errorf("badge is not new: %q", r.stderr)
+	}
+	if !strings.Contains(r.stderr, "Keep current (deepseek-v3.2)") {
+		t.Errorf("Keep current not offered: %q", r.stderr)
+	}
+}
+
+// Enter on a rerun keeps the launcher model saved earlier instead of switching to the first preset.
+// Mutant: inspectConfiguredModel returns an empty configuredModel for launcher tools.
+func TestSingleToolRerunKeepsSavedLauncherModel(t *testing.T) {
+	for _, tool := range []string{"pi", "opencode", "omp"} {
+		t.Run(tool, func(t *testing.T) {
+			s := newSession(t, newGatewayDouble(t)).loggedIn(keyProduction)
+			if r := s.run("setup", tool, "--yes"); r.code != 0 {
+				t.Fatalf("setup: %s", r.stderr)
+			}
+			prefs := map[string]string{tool: "deepseek-v3.2"}
+			if err := config.SaveModelPrefs(s.fakeHome, s.env.BaseURL, prefs, nil); err != nil {
+				t.Fatal(err)
+			}
+			// Enter on the model menu, n on the default provider, 1 at review if anything changed.
+			s.deps.Prompter = &scriptedPrompter{answers: []string{"", "n", "1"}}
+			r := s.run("setup", tool, "--plain")
+			got, err := config.LoadModelPref(s.fakeHome, s.env.BaseURL, tool)
+			if r.code != 0 || err != nil || got != "deepseek-v3.2" ||
+				!strings.Contains(r.stderr, "Keep current (deepseek-v3.2)") {
+				t.Fatalf("exit %d, preference %q %v, stderr %q", r.code, got, err, r.stderr)
+			}
+		})
+	}
+}

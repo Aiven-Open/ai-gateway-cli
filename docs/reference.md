@@ -158,9 +158,7 @@ all fail leaves the saved key as it was. A new key for tools that are all up to 
 is non-interactive without `--yes`, neither the key nor
 `ai-gateway-models.json` is written.
 
-Ready tools end with a compact launch table (`COMMAND` / `MODEL`, without
-shell comment markers so commands paste cleanly in `cmd.exe`, PowerShell,
-`bash`, `zsh` and `fish`) and the direct native command. Tools that need attention or were declined get the
+Ready tools end with one launch command per line, each followed by its default model on a line of its own so that a copied command passes no extra argument, and the direct native command. Tools that need attention or were declined get the
 `aiven-ai-gateway setup <harness>` command to run again. The exit status is
 nonzero when any tool failed, was not installed, was partially written or
 the run was cancelled; a decline alone exits zero but is not reported as

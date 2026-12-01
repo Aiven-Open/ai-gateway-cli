@@ -39,7 +39,7 @@ var setupTools = map[string]struct {
 	"pi": {
 		userConfig(pi.Setup),
 		func(_ config.Env, t []models.Model, sel harness.ModelSelection) string {
-			return "pi --model " + shellQuoteForOS(pi.ModelFor(t, sel), runtime.GOOS)
+			return modelCommand(runtime.GOOS, "pi --model ", pi.ModelFor(t, sel))
 		},
 		"pi",
 		[]string{"PI_CODING_AGENT_DIR"},
@@ -47,7 +47,7 @@ var setupTools = map[string]struct {
 	"opencode": {
 		userConfig(opencode.Setup),
 		func(_ config.Env, t []models.Model, sel harness.ModelSelection) string {
-			return "opencode -m " + shellQuoteForOS(opencode.ModelFor(t, sel), runtime.GOOS)
+			return modelCommand(runtime.GOOS, "opencode -m ", opencode.ModelFor(t, sel))
 		},
 		"opencode",
 		[]string{"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"},
@@ -69,7 +69,7 @@ var setupTools = map[string]struct {
 	"omp": {
 		userConfig(omp.Setup),
 		func(_ config.Env, t []models.Model, sel harness.ModelSelection) string {
-			return "omp --model " + shellQuoteForOS(omp.ModelFor(t, sel), runtime.GOOS)
+			return modelCommand(runtime.GOOS, "omp --model ", omp.ModelFor(t, sel))
 		},
 		"omp",
 		[]string{"PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"},
@@ -199,6 +199,8 @@ type setupTarget struct {
 	out          *targetOutcome
 	snapshot     harness.Plan
 	plan         harness.Plan
+	nativeFile   string
+	nativeErr    error
 	planSel      harness.ModelSelection
 	currentPref  string
 	existing     configuredModel
@@ -336,7 +338,7 @@ func (s *setupSession) preflightTool(tool string) *setupTarget {
 		)
 	}
 	if err == nil {
-		t.snapshot, err = prepareSnapshot(s.env, tool)
+		t.snapshot, t.nativeErr, err = prepareSnapshot(s.env, tool)
 	}
 	if err != nil {
 		t.preflightErr = err
@@ -368,6 +370,7 @@ func (s *setupSession) inspectCandidates() {
 			continue
 		}
 		t.plan = plan0
+		t.nativeFile = nativeFileOf(t.snapshot, plan0)
 		t.existing = inspectConfiguredModel(t.out.tool, s.env, s.table, t.snapshot, plan0)
 		t.badge = toolBadge(t.out.tool, s.env, s.table, t.existing)
 	}
@@ -957,8 +960,10 @@ func confirmEnvKey(deps Deps, p presenter, env config.Env, envKey string) (bool,
 				{label: "Enter a different key", detail: "paste key with hidden input"},
 				{label: "Cancel", detail: "exit without reading or saving a key"},
 			},
-			rail:  true,
-			theme: &p.ui.th,
+			// The environment's key names no gateway, so sending it takes a deliberate choice.
+			cursor: 1,
+			rail:   true,
+			theme:  &p.ui.th,
 		}
 		picked, err := p.inline.Select(c)
 		if err != nil {

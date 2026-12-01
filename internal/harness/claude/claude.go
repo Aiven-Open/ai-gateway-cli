@@ -532,7 +532,7 @@ func fillSlots(t []models.Model, sel harness.ModelSelection) (slots, error) {
 			}
 		}
 	}
-	p, _ := models.FindPreset(t, models.PresetAnthropic)
+	p, _ := models.CuratedAnthropic(t)
 	spare := slots{fable: p.Fable, opus: p.Opus, sonnet: p.Sonnet, haiku: p.Haiku}
 	for _, v := range tierVars {
 		if stand := *spare.tier(v); *s.tier(v) == "" {

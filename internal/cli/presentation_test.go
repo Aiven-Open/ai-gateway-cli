@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -149,7 +150,7 @@ func TestSetupSummaryNamesEachOutcomeAndItsRecovery(t *testing.T) {
 	}{
 		{
 			name: "configured", args: []string{"--yes"},
-			want:   []string{"Setup complete\n", "  Codex       configured\n", "Start a session\n  COMMAND                        MODEL\n  aiven-ai-gateway launch codex  gpt-sol\n", "Or start the native tool directly\n  codex -p aiven\n"},
+			want:   []string{"Setup complete\n", "  Codex       configured\n", "Start a session\n  aiven-ai-gateway launch codex\n    Default model: gpt-sol\n", "Or start the native tool directly\n  codex -p aiven\n"},
 			absent: []string{"Needs attention", "Configure later", "Optional bash/zsh shortcuts", "alias ", "# gpt-sol"},
 		},
 		{
@@ -299,5 +300,45 @@ func TestCancellationStopsTheRemainingTools(t *testing.T) {
 	}
 	if _, err := os.Stat(s.keyPath()); !os.IsNotExist(err) {
 		t.Error("key saved after cancellation at Review")
+	}
+}
+
+// cmd.exe expands %VAR% inside PowerShell's single quotes, so on Windows a model id holding % gets no direct command;
+// the launch command stays.
+func TestDirectModelCommandNeedsPortableLiteral(t *testing.T) {
+	for _, tool := range []string{"pi", "opencode", "omp"} {
+		s := newSession(t, newGatewayDouble(t)).loggedIn(keyPercent)
+		r := s.run("setup", tool, "--yes")
+		if r.code != 0 || !strings.Contains(r.stderr, "aiven-ai-gateway launch "+tool) {
+			t.Fatalf("%s: exit %d, stderr %q", tool, r.code, r.stderr)
+		}
+		direct := strings.Contains(r.stderr, "aiven/glm%PATH%")
+		if direct != (runtime.GOOS != "windows") {
+			t.Errorf("%s on %s: direct command printed %v: %q", tool, runtime.GOOS, direct, r.stderr)
+		}
+	}
+}
+
+// Copying a whole line under Start a session must run the launcher with no extra argument: a model id after the
+// harness name would reach the native tool, and Claude Code would take it as a prompt.
+func TestStartSessionLinesCarryNoModelArgument(t *testing.T) {
+	s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+	r := s.run("setup", "claude", "--yes")
+	_, after, found := strings.Cut(r.stderr, "\nStart a session\n")
+	if r.code != 0 || !found {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	lines := strings.Split(after, "\n")
+	if got := strings.Fields(
+		lines[0],
+	); !slices.Equal(
+		got,
+		[]string{"aiven-ai-gateway", "launch", "claude"},
+	) {
+		t.Errorf("copied line %q runs %q", lines[0], got)
+	}
+	// keyValid's catalogue lists claude-sonnet, which the Anthropic preset makes the default.
+	if want := "    Default model: claude-sonnet"; lines[1] != want {
+		t.Errorf("model line %q, want %q", lines[1], want)
 	}
 }

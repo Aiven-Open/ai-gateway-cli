@@ -165,9 +165,10 @@ func ModelArgs(args []string, model string) []string {
 			continue
 		}
 		switch a {
+		// auth and plug are aliases of providers and plugin.
 		case "auth", "models", "serve", "acp", "agent", "attach", "completion", "db", "debug",
-			"export", "generate", "github", "help", "import", "mcp", "pr", "session", "stats",
-			"uninstall", "upgrade", "web":
+			"export", "generate", "github", "help", "import", "mcp", "plug", "plugin", "pr",
+			"providers", "session", "stats", "uninstall", "upgrade", "web":
 			return args
 		}
 	}
