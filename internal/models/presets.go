@@ -47,7 +47,8 @@ var (
 		"claude-haiku-5-5", "claude-haiku-5.5", "claude-haiku-4-5", "claude-haiku",
 	}
 	openAIOrder = []string{
-		"gpt-6.1-sol", "gpt-6-sol", "gpt-5.4", "gpt-5.5",
+		"gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6.2-astra", "gpt-6.1-terra",
+		"gpt-5.4", "gpt-5.5",
 	}
 	geminiMainOrder = []string{
 		"gemini-4-neon", "gemini-4-carbon", "gemini-4-argon",
@@ -58,13 +59,14 @@ var (
 		"gemini-3.5-flash-lite", "gemini-2.5-flash",
 	}
 	openWeightMainOrder = []string{
-		"deepseek-v4.1", "deepseek-v4", "deepseek-v4.1-flash", "deepseek-v3.5", "deepseek-v3.2",
-		"glm-5.3", "glm-5", "qwen3-coder-480b", "gpt-oss-120b", "kimi-k3",
-		"minimax-m2.5", "glm-4.7", "deepseek-v3.1", "kimi-k2.5", "qwen3-235b", "devstral-2-123b",
+		"deepseek-v4.1", "deepseek-v4", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash",
+		"deepseek-v3.5", "deepseek-v3.2", "glm-5.3", "glm-5", "qwen3-coder-480b",
+		"gpt-oss-120b", "kimi-k3", "minimax-m2.5", "glm-4.7", "deepseek-v3.1", "kimi-k2.5",
+		"qwen3-235b", "devstral-2-123b",
 	}
 	openWeightFastOrder = []string{
-		"deepseek-v4.1-flash", "glm-4.7-flash", "qwen3-coder-30b", "gpt-oss-20b",
-		"gemma-3-27b", "nemotron-nano-3-30b",
+		"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "glm-4.7-flash", "qwen3-coder-30b",
+		"gpt-oss-20b", "gemma-3-27b", "nemotron-nano-3-30b",
 	}
 )
 

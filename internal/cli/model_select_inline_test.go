@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
 	"github.com/aiven-open/ai-gateway-cli/internal/fsutil"
@@ -1778,5 +1780,87 @@ func TestModelShapedLikeKeyIsHiddenInSetupMessages(t *testing.T) {
 	target := &setupTarget{nativeFile: "/home/u/.claude/\x1b[31msettings.json"}
 	if got := nativeDefaultFile(target, env); strings.ContainsRune(got, '\x1b') {
 		t.Errorf("nativeDefaultFile kept escape sequence: %q", got)
+	}
+}
+
+func codexProfileModel(t *testing.T, home string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(home, ".codex", "aiven.config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct{ Model string }
+	if err := toml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	return cfg.Model
+}
+
+func TestInlineCodexDefault(t *testing.T) {
+	t.Parallel()
+	const (
+		frontierCat = `[{"id":"claude-sonnet-5-5","owned_by":"Anthropic"},{"id":"gpt-6.1-sol","owned_by":"OpenAI"},{"id":"gpt-6.2-sol","owned_by":"OpenAI"}]`
+		fallbackCat = `[{"id":"claude-sonnet-5-5","owned_by":"Anthropic"},{"id":"gpt-6.1-sol","owned_by":"OpenAI"}]`
+	)
+	for _, tc := range []struct {
+		name, catalogue, wantModel string
+		argv                       []string
+		menuIdx                    int
+		answers                    []selectAnswer
+	}{
+		{
+			name: "fresh 6.2 enter", catalogue: frontierCat, argv: []string{"setup", "codex"},
+			answers: []selectAnswer{{keys: "\r"}, pick(1), pick(0)}, wantModel: "gpt-6.2-sol",
+		},
+		{
+			name: "fresh 6.1 fallback enter", catalogue: fallbackCat, argv: []string{"setup", "codex"},
+			answers: []selectAnswer{{keys: "\r"}, pick(1), pick(0)}, wantModel: "gpt-6.1-sol",
+		},
+		{
+			name: "up-arrow picks anthropic", catalogue: frontierCat, argv: []string{"setup", "codex"},
+			answers: []selectAnswer{{keys: "\x1b[A\r"}, pick(1), pick(0)}, wantModel: "claude-sonnet-5-5",
+		},
+		{
+			name: "customize hub enter", catalogue: frontierCat, argv: []string{"setup"}, menuIdx: 3,
+			answers: []selectAnswer{
+				pick(1, 2), pick(3), pick(1), {keys: "\r"}, pick(3), pick(1), pick(0),
+			},
+			wantModel: "gpt-6.2-sol",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv, probes := inlineGateway(t, tc.catalogue)
+			env, home := inlineSetupEnv(t, srv.URL)
+			p := &inlineSetupPrompter{
+				secret:           "synthetic-key",
+				scriptedSelector: scriptedSelector{answers: tc.answers},
+			}
+			var stderr strings.Builder
+			deps := inlineDeps(p, &stderr)
+			deps.HTTP = srv.Client()
+
+			if code := Run(t.Context(), tc.argv, env, deps); code != 0 {
+				t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
+			}
+			if p.lines != 0 {
+				t.Errorf("inline TTY called ReadLine %d times", p.lines)
+			}
+			if len(p.asked) <= tc.menuIdx {
+				t.Fatalf("asked %d menus, want > %d", len(p.asked), tc.menuIdx)
+			}
+			menu := p.asked[tc.menuIdx]
+			labels := optionLabels(menu)
+			if menu.title != "Default model for Codex" || menu.cursor != 1 ||
+				len(labels) < 2 || !slices.Equal(labels[:2], []string{"Anthropic", "OpenAI"}) {
+				t.Errorf("codex menu = (%q, cursor=%d, labels=%v)", menu.title, menu.cursor, labels)
+			}
+			if got := codexProfileModel(t, home); got != tc.wantModel {
+				t.Errorf("profile model = %q, want %q", got, tc.wantModel)
+			}
+			if got := probes()["/v1/responses"]; !slices.Equal(got, []string{tc.wantModel}) {
+				t.Errorf("responses probes = %v, want [%s]", got, tc.wantModel)
+			}
+		})
 	}
 }

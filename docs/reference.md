@@ -63,15 +63,17 @@ layers), interactive `setup` runs three reversible steps before review:
    models) and a searchable `Custom model…` picker. For two or more tools, a single menu
    handles `Recommended defaults`, presets, `Customize per tool…`, and
    inline resolution of ungranted Claude Code or Codex models (offering
-   `Switch <tool> -> <alias> & use Recommended defaults` when
-   `models.ProviderAlias` matches a wrapped Bedrock, Vertex or dated
-   provider ID, or defaulting to `Leave unchanged (cancel setup)` when no
+   `Switch <tool> -> <alias> & use Recommended defaults` when setup matches a
+   wrapped provider or dated model ID to a granted alias, or defaulting to `Leave unchanged (cancel setup)` when no
    alias matches). `Customize per tool…` opens a per-tool menu where you can
    configure any specific harness (then choose `Done — continue` or customize
    another) or pick `Customize one by one…` to step through every selected
    tool. Single-tool runs prompt directly, keeping existing granted models as
    `Keep current (<alias>)` and defaulting ungranted models to
-   `Keep unchanged (refuse setup)`.
+   `Keep unchanged (refuse setup)`. Fresh Codex setup highlights the preset
+   matching its automatic default (`OpenAI` when the OpenAI preset is
+   available, and the first choice when no preset matches) while keeping the
+   preset order unchanged.
 3. **Default provider:** asks *"Use Aiven AI Gateway as the default?"*,
    defaulting to `Yes` for all selected tools, with options to keep
    launcher-only (`avn-aig launch`) or choose per tool (naming
@@ -258,9 +260,10 @@ group is the catalogue's `owned_by` when it states one, then a reviewed
 table of exact gateway ids (`internal/models/groups.go`); a model with
 neither is listed under "Publisher unknown". A private alias reported with
 another owner, such as Aiven, stays under that owner with its id, even when
-it reuses a public id. Ids are never grouped by prefix. LiteLLM's own
-listing reports `owned_by: openai` for every model, so that value alone does
-not place a model. A terminal wide enough shows several entries per line;
+it reuses a public id. Ids are never grouped by prefix. Lowercase
+`owned_by: openai` is treated as a placeholder owner rather than a publisher,
+so that value alone does not place a model. A terminal wide enough shows
+several entries per line;
 redirected output has one entry per line and no colour. Pi, OMP and OpenCode
 show the same readable names in their model pickers once setup has rewritten
 their configuration.

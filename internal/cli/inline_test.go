@@ -28,6 +28,7 @@ type scriptedSelector struct {
 
 type selectAnswer struct {
 	picked []int
+	keys   string
 	err    error
 }
 
@@ -45,6 +46,13 @@ func (s *scriptedSelector) Select(c choice) ([]int, error) {
 	}
 	a := s.answers[0]
 	s.answers = s.answers[1:]
+	if a.keys != "" {
+		picked, finished, err := newSelectState(c).keys([]byte(a.keys))
+		if !finished {
+			return nil, errInputEnded
+		}
+		return picked, err
+	}
 	return a.picked, a.err
 }
 

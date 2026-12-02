@@ -582,7 +582,7 @@ func (p *hookPrompter) ReadLine(prompt string) (string, error) {
 func (p *hookPrompter) ReadSecret(string) (string, error) { return "", io.EOF }
 
 func TestSetupPreviewsAToolChangeBeforeWritingIt(t *testing.T) {
-	modelAsk := "Choose model option (Enter for 1): "
+	modelAsk := "Choose model option (Enter for 2): "
 	dflt := `Choose default-provider option (Enter for 1, or "back"): `
 	ask := "Apply option for codex (Enter for 1): "
 	for _, tc := range []struct {

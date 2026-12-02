@@ -279,3 +279,83 @@ func TestAnthropicTiersTakesFirstGrantedAnthropicModelOfEachTier(t *testing.T) {
 		}
 	}
 }
+
+func modelList(aliases ...string) []models.Model {
+	out := make([]models.Model, len(aliases))
+	for i, a := range aliases {
+		out[i] = models.Model{Alias: a}
+	}
+	return out
+}
+
+func TestOpenAIPresetAndCodexOrder(t *testing.T) {
+	t.Parallel()
+	order := []string{
+		"gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol",
+		"gpt-6.2-astra", "gpt-6.1-terra", "gpt-5.4", "gpt-5.5",
+	}
+	for i, want := range order {
+		rev := slices.Clone(order[i:])
+		slices.Reverse(rev)
+		ms := modelList(rev...)
+		p, ok := models.FindPreset(ms, models.PresetOpenAI)
+		if !ok || p.Main != want || p.Opus != want || p.Sonnet != want ||
+			p.Haiku != want || p.Fable != want {
+			t.Errorf("%v: OpenAI preset = %+v, %v; want %q", rev, p, ok, want)
+		}
+		if got := models.CodexOrFirst(ms); got != want {
+			t.Errorf("%v: CodexOrFirst = %q, want %q", rev, got, want)
+		}
+		if got := models.SonnetOrFirst(ms); got != want {
+			t.Errorf("%v: SonnetOrFirst = %q, want %q", rev, got, want)
+		}
+		withClaude := append(modelList("claude-sonnet-5-5"), ms...)
+		if got := models.CodexOrFirst(withClaude); got != want {
+			t.Errorf("%v + claude: CodexOrFirst = %q, want %q", rev, got, want)
+		}
+	}
+	nonCurated := modelList("gpt-6-terra", "gpt-6-luna", "gpt-oss-120b")
+	if got := models.CodexOrFirst(nonCurated); got != "gpt-6-luna" {
+		t.Errorf("CodexOrFirst(non-curated) = %q, want gpt-6-luna", got)
+	}
+	for _, tc := range []struct {
+		aliases []string
+		want    string
+	}{
+		{[]string{"claude-sonnet-5-5", "gpt-oss-120b"}, "claude-sonnet-5-5"},
+		{[]string{"deepseek-v4.1-flash-1017", "gpt-oss-120b"}, "deepseek-v4.1-flash-1017"},
+	} {
+		ms := modelList(tc.aliases...)
+		if _, ok := models.FindPreset(ms, models.PresetOpenAI); ok {
+			t.Errorf("%v: FindPreset(OpenAI) unexpectedly matched gpt-oss", tc.aliases)
+		}
+		if got := models.CodexOrFirst(ms); got != tc.want {
+			t.Errorf("%v: CodexOrFirst = %q, want %q", tc.aliases, got, tc.want)
+		}
+	}
+}
+
+func TestOpenWeightPresetPrefersDatedDeepSeekFlash(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		aliases         []string
+		wantMain, haiku string
+	}{
+		{[]string{"deepseek-v3.2", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "glm-4.7-flash", "glm-5.3"}, "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017"},
+		{[]string{"deepseek-v3.2", "deepseek-v4.1-flash-1017", "glm-5"}, "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017"},
+		{[]string{"deepseek-v3.2", "deepseek-v4.1-flash", "glm-4.7-flash"}, "deepseek-v4.1-flash", "deepseek-v4.1-flash"},
+		{[]string{"deepseek-v4.1", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "glm-4.7-flash"}, "deepseek-v4.1", "deepseek-v4.1-flash-1017"},
+	} {
+		ms := modelList(tc.aliases...)
+		p, ok := models.FindPreset(ms, models.PresetOpenWeight)
+		if !ok || p.Main != tc.wantMain || p.Haiku != tc.haiku {
+			t.Errorf("%v: preset = %+v, %v; want %q/%q", tc.aliases, p, ok, tc.wantMain, tc.haiku)
+		}
+		if got := models.OpenWeightOrFirst(ms); got != tc.wantMain {
+			t.Errorf("%v: OpenWeightOrFirst = %q, want %q", tc.aliases, got, tc.wantMain)
+		}
+		if got := models.SonnetOrFirst(ms); got != tc.wantMain {
+			t.Errorf("%v: SonnetOrFirst = %q, want %q", tc.aliases, got, tc.wantMain)
+		}
+	}
+}

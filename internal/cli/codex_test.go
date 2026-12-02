@@ -83,6 +83,7 @@ func TestCodexLaunchesWithGatewayProviderConfig(t *testing.T) {
 
 func TestCodexPrefersNewestSol(t *testing.T) {
 	for _, tc := range []struct{ name, key, want string }{
+		{"with 6.2", keyMixedFrontier, "gpt-6.2-sol"},
 		{"production", keyProduction, "gpt-6.1-sol"},
 		{"without 6.1", keyProductionFallback, "gpt-6-sol"},
 	} {

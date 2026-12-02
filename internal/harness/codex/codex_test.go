@@ -186,6 +186,7 @@ func TestSetupPrefersProductionCodexModelsThenAnyGPTThenSonnet(t *testing.T) {
 		aliases []string
 		want    string
 	}{
+		{[]string{"gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"}, "gpt-6.2-sol"},
 		{[]string{"gpt-6-sol", "gpt-6.1-sol", "gpt-astra"}, "gpt-6.1-sol"},
 		{[]string{"gpt-6-sol", "gpt-astra"}, "gpt-6-sol"},
 		{[]string{"claude-sonnet", "gpt-terra", "gpt-luna"}, "gpt-luna"},
