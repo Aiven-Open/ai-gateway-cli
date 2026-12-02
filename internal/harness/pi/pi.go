@@ -136,7 +136,10 @@ func ModelFor(table []models.Model, sel harness.ModelSelection) string {
 // native args, and passes native args unchanged.
 func Launch(in harness.Input) (harness.Plan, error) {
 	alias := harness.AliasFor(in.Table, in.Selection)
-	args := harness.ModelArgs(in.Args, "aiven/"+alias, "--model")
+	args := in.Args
+	if len(args) == 0 || args[0] != "uninstall" {
+		args = harness.ModelArgs(in.Args, "aiven/"+alias, "--model")
+	}
 	if len(args) != len(in.Args) {
 		if in.UserHome == "" {
 			return harness.Plan{}, config.ErrNoHome

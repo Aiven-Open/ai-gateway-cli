@@ -17,6 +17,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -248,7 +249,6 @@ func shortHomePath(userHome, path string) string {
 func toolBadge(
 	tool string,
 	env config.Env,
-	table []models.Model,
 	existing configuredModel,
 ) string {
 	if existing.present && !existing.granted {
@@ -265,38 +265,30 @@ func toolBadge(
 			safe(shortHomePath(env.UserHome, existing.overrideFile)),
 		)
 	}
-	// A launcher tool's model is only a saved preference, which says nothing about its files; Ready below does.
-	if existing.present && existing.granted && !isLauncherPrefTool(tool) {
-		return fmt.Sprintf("configured (%s)", shownModel(existing.model))
-	}
+	var ready bool
 	switch tool {
 	case "pi":
-		if _, err := pi.Ready(env.UserHome, env.BaseURL); err == nil {
-			if pref := grantedModelPref(env, table, "pi"); pref != "" {
-				return fmt.Sprintf("configured (%s)", safe(pref))
-			}
-			return "configured"
-		}
+		_, err := pi.Ready(env.UserHome, env.BaseURL)
+		ready = err == nil
 	case "opencode":
-		if _, err := opencode.Ready(env.UserHome, env.ConfigHome, env.BaseURL); err == nil {
-			if pref := grantedModelPref(env, table, "opencode"); pref != "" {
-				return fmt.Sprintf("configured (%s)", safe(pref))
-			}
-			return "configured"
-		}
+		_, err := opencode.Ready(env.UserHome, env.ConfigHome, env.BaseURL)
+		ready = err == nil
 	case "omp":
-		if _, err := omp.Ready(env.UserHome, env.BaseURL); err == nil {
-			if pref := grantedModelPref(env, table, "omp"); pref != "" {
-				return fmt.Sprintf("configured (%s)", safe(pref))
-			}
-			return "configured"
-		}
+		_, err := omp.Ready(env.UserHome, env.BaseURL)
+		ready = err == nil
 	case "claude":
-		if err := claude.Ready(env.UserHome, env.BaseURL); err == nil {
-			return "configured"
-		}
+		ready = claude.Ready(env.UserHome, env.BaseURL) == nil
+	case "codex":
+		_, err := codex.Ready(env.UserHome, env.BaseURL)
+		ready = err == nil
 	}
-	return "new"
+	if !ready {
+		return "new"
+	}
+	if existing.present && existing.model != "" {
+		return fmt.Sprintf("configured (%s)", shownModel(existing.model))
+	}
+	return "configured"
 }
 
 // resolvedToolModel returns the effective model alias for tool given its planned config and resolved selection.
@@ -408,10 +400,10 @@ func selectMultiToolModels(
 			items = append(items, modelMenuItem{
 				option: option{
 					label: "Leave unchanged (cancel setup)",
-					detail: "refuse setup without changing " + shortHomePath(
+					detail: "refuse setup without changing " + safe(shortHomePath(
 						env.UserHome,
 						conflicted[0].existing.file,
-					),
+					)),
 				},
 				refuse: true,
 			})
@@ -438,10 +430,10 @@ func selectMultiToolModels(
 		items = append(items, modelMenuItem{
 			option: option{
 				label: "Leave unchanged (cancel setup)",
-				detail: "refuse setup without changing " + shortHomePath(
+				detail: "refuse setup without changing " + safe(shortHomePath(
 					env.UserHome,
 					conflicted[0].existing.file,
-				),
+				)),
 			},
 			refuse: true,
 		})
@@ -524,7 +516,7 @@ func selectCustomizeHub(
 			detail = fmt.Sprintf(
 				"! ungranted: %s in %s",
 				shownModel(t.existing.model),
-				shortHomePath(env.UserHome, t.existing.file),
+				safe(shortHomePath(env.UserHome, t.existing.file)),
 			)
 		case t.existing.present && t.existing.granted:
 			detail = shownModel(t.existing.model) + " (current)"
@@ -1226,5 +1218,5 @@ func withholdUneditable(p presenter, eligible []*setupTarget) []*setupTarget {
 
 // nativeDefaultFile names t's native default file for the default-provider prompt, with ~ for the home.
 func nativeDefaultFile(t *setupTarget, env config.Env) string {
-	return shortHomePath(env.UserHome, t.nativeFile)
+	return safe(shortHomePath(env.UserHome, t.nativeFile))
 }

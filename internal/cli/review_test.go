@@ -11,6 +11,7 @@ import (
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
+	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
 
 // Show file changes prints every pending tool's full redacted diff once, then asks the same question again.
@@ -107,5 +108,141 @@ func TestShowChangesLeavesHintTextInFilesAlone(t *testing.T) {
 	if out := stderr.String(); !strings.Contains(out, content) ||
 		strings.Contains(out, "avn-aig launch") {
 		t.Errorf("stderr %q", out)
+	}
+}
+
+func TestReviewHidesShowFileChangesWhenNoFilesWrite(t *testing.T) {
+	pending := []pendingPreview{{
+		target:      &setupTarget{out: &targetOutcome{tool: "pi"}},
+		prefChanged: true,
+		prefAlias:   "claude-sonnet",
+	}}
+	_, opts, acts := reviewMenu(pending, true)
+	labels := make([]string, len(opts))
+	for i, o := range opts {
+		labels[i] = o.label
+	}
+	if want := []string{"Apply", "Back", "Cancel"}; !slices.Equal(labels, want) {
+		t.Fatalf("options = %q, want %q", labels, want)
+	}
+	for _, ans := range []string{"v", "view"} {
+		if _, ok := reviewAnswer(ans, acts); ok {
+			t.Errorf("reviewAnswer(%q) accepted without file writes", ans)
+		}
+	}
+
+	// In a mixed batch, showChanges skips tools that only update launcher preferences.
+	var stderr strings.Builder
+	deps := inlineDeps(&scriptedSelector{}, &stderr)
+	p := newPresenter(config.Env{}, deps, false)
+	files := []harness.File{{
+		Path: filepath.Join(t.TempDir(), "settings.json"),
+		Data: []byte("{\"model\":\"claude-sonnet\"}\n"),
+	}}
+	mixed := append(pending, pendingPreview{
+		target: &setupTarget{out: &targetOutcome{tool: "claude"}},
+		files:  files, write: files,
+		names: backupNames{time.Unix(0, 0), map[string]string{}},
+	})
+	if err := showChanges(p, mixed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out := stderr.String(); strings.Contains(out, "Pi") || !strings.Contains(out, "Claude Code") {
+		t.Errorf("mixed showChanges output = %q", out)
+	}
+}
+
+func TestReviewSummaryMasksKeyShapedModels(t *testing.T) {
+	const keyLike = "sk-ant-api03-12345678901234567890"
+	dir := t.TempDir()
+	dedPath := filepath.Join(dir, ".claude", "aiven.settings.json")
+	natPath := filepath.Join(dir, ".claude", "settings.json")
+	claudeFiles := []harness.File{
+		{
+			Path: dedPath,
+			Data: []byte(
+				`{"model":"` + keyLike + `","env":{"ANTHROPIC_CUSTOM_MODEL_OPTION":"` + keyLike + `-other"}}`,
+			),
+		},
+		{
+			Path: natPath,
+			Data: []byte(`{"model":"` + keyLike + `-plain"}`),
+		},
+	}
+	for _, tc := range []struct {
+		name  string
+		item  pendingPreview
+		table []models.Model
+		want  []string
+	}{
+		{
+			name: "claude summary rows and placement notes",
+			item: pendingPreview{
+				target: &setupTarget{
+					out: &targetOutcome{tool: "claude"},
+					planSel: harness.ModelSelection{
+						Model:  keyLike,
+						Models: []string{keyLike, keyLike + "-other"},
+					},
+				},
+				files: claudeFiles,
+			},
+			table: []models.Model{{Alias: keyLike}, {Alias: keyLike + "-other"}},
+			want: []string{
+				"Default model     <redacted>",
+				"Plain claude      <redacted>",
+				"Also in /model    <redacted>",
+				"<redacted> takes the custom model option",
+				"<redacted> takes the fable tier",
+				"<redacted> takes the haiku tier",
+				"they go to <redacted>.",
+			},
+		},
+		{
+			name: "claude unslotted placement note",
+			item: pendingPreview{
+				target: &setupTarget{
+					out: &targetOutcome{tool: "claude"},
+					planSel: harness.ModelSelection{
+						Model:  "claude-sonnet-5-5",
+						Models: []string{"claude-sonnet-5-5", keyLike + "-sonnet"},
+					},
+				},
+				files: claudeFiles,
+			},
+			table: []models.Model{
+				{Alias: "claude-sonnet-5-5", Owner: "Anthropic"},
+				{Alias: keyLike + "-sonnet", Owner: "Anthropic"},
+			},
+			want: []string{claudeNoTierNote + "<redacted>"},
+		},
+		{
+			name: "launcher model and non-claude default",
+			item: pendingPreview{
+				target: &setupTarget{
+					out:     &targetOutcome{tool: "pi"},
+					planSel: harness.ModelSelection{Model: keyLike},
+				},
+				prefChanged: true,
+				prefAlias:   keyLike,
+			},
+			table: []models.Model{{Alias: keyLike}},
+			want:  []string{"Default model     <redacted>", "Launcher model    <redacted>, saved in"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			u := newUI(&out, false, nil, true)
+			printSummary(u, tc.item, config.Env{UserHome: dir}, tc.table)
+			got := out.String()
+			if strings.Contains(got, keyLike) {
+				t.Errorf("summary leaked key-shaped model:\n%s", got)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("summary missing %q:\n%s", w, got)
+				}
+			}
+		})
 	}
 }

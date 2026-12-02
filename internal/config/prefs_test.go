@@ -132,6 +132,82 @@ func TestModelPrefsErrors(t *testing.T) {
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("SaveModelPrefs created files outside home: %v", entries)
 	}
+
+	// Symlinked ~/.config directory is accepted (matching creds.Load/Write) while ~/.config/aiven
+	// symlinks and dangling ~/.config symlinks remain refused.
+	t.Run("symlinked .config directory", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		realConfig := t.TempDir()
+		if err := os.Symlink(realConfig, filepath.Join(cfgHome, ".config")); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := config.LoadModelPref(cfgHome, config.DefaultBaseURL, "pi"); err != nil ||
+			got != "" {
+			t.Fatalf("LoadModelPref(symlinked .config, missing) = %q, %v; want empty, nil", got, err)
+		}
+		if err := config.SaveModelPrefs(
+			cfgHome,
+			config.DefaultBaseURL,
+			map[string]string{"pi": "glm-5"},
+			nil,
+		); err != nil {
+			t.Fatalf("SaveModelPrefs(symlinked .config) = %v", err)
+		}
+		if got, err := config.LoadModelPref(cfgHome, config.DefaultBaseURL, "pi"); err != nil ||
+			got != "glm-5" {
+			t.Fatalf("LoadModelPref(symlinked .config) = %q, %v; want glm-5", got, err)
+		}
+		if _, err := os.Stat(filepath.Join(realConfig, "aiven", "ai-gateway-models.json")); err != nil {
+			t.Errorf("expected prefs under symlink target: %v", err)
+		}
+	})
+
+	t.Run("symlinked .config with symlinked aiven is refused", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		realConfig := t.TempDir()
+		target := t.TempDir()
+		if err := os.Symlink(realConfig, filepath.Join(cfgHome, ".config")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(realConfig, "aiven")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.LoadModelPrefs(cfgHome); err == nil {
+			t.Error("LoadModelPrefs followed symlinked aiven under symlinked .config")
+		}
+		if err := config.SaveModelPrefs(
+			cfgHome,
+			config.DefaultBaseURL,
+			map[string]string{"pi": "glm-5"},
+			nil,
+		); err == nil {
+			t.Error("SaveModelPrefs wrote through symlinked aiven under symlinked .config")
+		}
+		if entries, _ := os.ReadDir(target); len(entries) != 0 {
+			t.Errorf("SaveModelPrefs created files in symlinked aiven target: %v", entries)
+		}
+	})
+
+	t.Run("dangling .config symlink is refused", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		if err := os.Symlink(
+			filepath.Join(t.TempDir(), "missing"),
+			filepath.Join(cfgHome, ".config"),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.LoadModelPrefs(cfgHome); err == nil {
+			t.Error("LoadModelPrefs accepted dangling .config symlink")
+		}
+		if err := config.SaveModelPrefs(
+			cfgHome,
+			config.DefaultBaseURL,
+			map[string]string{"pi": "glm-5"},
+			nil,
+		); err == nil {
+			t.Error("SaveModelPrefs accepted dangling .config symlink")
+		}
+	})
 }
 
 // Only a missing file means no preferences; anything present that is not a map of non-empty aliases

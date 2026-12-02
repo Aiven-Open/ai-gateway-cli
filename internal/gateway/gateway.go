@@ -72,7 +72,8 @@ func requestLimit(ctx context.Context, hc *http.Client) time.Duration {
 		limit = min(limit, hc.Timeout)
 	}
 	if deadline, ok := ctx.Deadline(); ok {
-		limit = min(limit, time.Until(deadline).Round(time.Millisecond))
+		rem := max(time.Until(deadline).Round(time.Millisecond), time.Millisecond)
+		limit = min(limit, rem)
 	}
 	return limit
 }
@@ -126,12 +127,23 @@ type modelEntry struct {
 // Models fetches every model the gateway lists for key.
 // The key travels only in the Authorization header.
 func (c Client) Models(ctx context.Context, key string) ([]models.Model, error) {
+	limit := requestLimit(ctx, c.HTTP)
 	resp, err := c.do(ctx, http.MethodGet, "/v1/models", key, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return decode(io.LimitReader(resp.Body, maxBody))
+	list, err := decode(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		if stalled := (&UnreachableError{BaseURL: c.BaseURL, Err: err, Limit: limit}); stalled.Timeout() {
+			return nil, stalled
+		}
+		if errors.Is(err, ErrNoModels) {
+			return nil, err
+		}
+		return nil, ErrUnexpected
+	}
+	return list, nil
 }
 
 // Probe sends one minimal request on protocol. It does not test native client requests.
@@ -293,7 +305,10 @@ func decode(r io.Reader) ([]models.Model, error) {
 	var body struct {
 		Data *[]modelEntry `json:"data"`
 	}
-	if json.NewDecoder(r).Decode(&body) != nil || body.Data == nil {
+	if err := json.NewDecoder(r).Decode(&body); err != nil {
+		return nil, err
+	}
+	if body.Data == nil {
 		return nil, ErrUnexpected
 	}
 	if len(*body.Data) == 0 {

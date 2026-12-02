@@ -157,7 +157,7 @@ saving any key or configuration.
 Finally, `setup` closes the vertical rail (`└`) and shows, for each tool, the
 default model, the other models Claude Code's `/model` will list, the default
 provider and the files it will write, then asks `Apply` (`Apply all` for several
-tools), `Show file changes`, `Back` or `Cancel`. `Show file changes` prints the
+tools), `Show file changes` (when files will change), `Back` or `Cancel`. `Show file changes` prints the
 redacted diff, each generated model list on one summary line, and asks again;
 `Cancel` stops the run with a nonzero exit, while answering `n` to one tool
 declines it; `--yes` and runs
@@ -372,7 +372,7 @@ a literal native argument vector. Launcher flags such as `--plain` or
 and OMP, `launch` prepends `--model aiven/<alias>` unless the arguments
 already specify a model, provider, help/version flag or management
 subcommand (`update`, `install`, `remove`, `list`, `config`, `plugin`,
-`commit`). For OpenCode, `launch` injects `-m aiven/<alias>` when starting
+`commit`, plus `uninstall` for Pi). For OpenCode, `launch` injects `-m aiven/<alias>` when starting
 interactively or immediately after `run` unless a model, provider or
 help/version flag is already present, leaving other subcommands (`models`,
 `auth`, `serve`, …) untouched. In all three tools, `<alias>` is the model

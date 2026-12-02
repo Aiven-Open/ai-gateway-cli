@@ -250,25 +250,103 @@ func TestProbeTimeoutNamesTheLimit(t *testing.T) {
 }
 
 func TestProbeLimitFollowsShorterContext(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		maxWant time.Duration
+	}{
+		{"50ms context", 50 * time.Millisecond, 50 * time.Millisecond},
+		{"sub-ms context clamps positive", 200 * time.Microsecond, time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := make(chan struct{})
+			srv := httptest.NewServer(
+				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }),
+			)
+			defer srv.Close()
+			defer close(release)
+			ctx, cancel := context.WithTimeout(context.Background(), tc.timeout)
+			defer cancel()
+			_, err := gateway.Client{
+				HTTP:    &http.Client{},
+				BaseURL: srv.URL,
+			}.Probe(
+				ctx,
+				"sk",
+				"m",
+				models.Messages,
+			)
+			var unreachable *gateway.UnreachableError
+			if !errors.As(err, &unreachable) || !unreachable.Timeout() ||
+				unreachable.Limit <= 0 || unreachable.Limit > tc.maxWant {
+				t.Fatalf("err = %v, want a timeout with 0 < limit <= %s", err, tc.maxWant)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestModelsBodyTimeoutReturnsUnreachableTimeout(t *testing.T) {
+	headersFlushed := make(chan struct{})
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"data":[`)
+		w.(http.Flusher).Flush()
+		close(headersFlushed)
+		<-release
+	}))
 	defer srv.Close()
 	defer close(release)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	_, err := gateway.Client{
-		HTTP:    &http.Client{},
-		BaseURL: srv.URL,
-	}.Probe(
-		ctx,
-		"sk",
-		"m",
-		models.Messages,
-	)
+	var gotHeaders atomic.Bool
+	base := srv.Client().Transport
+	hc := &http.Client{
+		Timeout: 50 * time.Millisecond,
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			resp, err := base.RoundTrip(req)
+			if err == nil && resp.StatusCode == http.StatusOK {
+				gotHeaders.Store(true)
+			}
+			return resp, err
+		}),
+	}
+	c := gateway.Client{HTTP: hc, BaseURL: srv.URL}
+	_, err := c.Models(context.Background(), "sk")
+	<-headersFlushed
+	if !gotHeaders.Load() {
+		t.Fatal("request timed out before receiving HTTP 200 response headers")
+	}
 	var unreachable *gateway.UnreachableError
-	if !errors.As(err, &unreachable) || !unreachable.Timeout() ||
-		unreachable.Limit <= 0 || unreachable.Limit > 50*time.Millisecond {
-		t.Fatalf("err = %v, want a timeout limited by the context's 50ms", err)
+	if !errors.As(err, &unreachable) || !unreachable.Timeout() {
+		t.Fatalf("err = %v, want a timed-out UnreachableError", err)
+	}
+	if want := "the gateway at " + srv.URL + " did not answer within 50ms"; err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
+	}
+}
+
+func TestModelsDecodesFirstDocumentWithoutWaitingForEOF(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"data":[{"id":"claude-sonnet"}]}`)
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+	c := gateway.Client{HTTP: &http.Client{Timeout: 50 * time.Millisecond}, BaseURL: srv.URL}
+	list, err := c.Models(context.Background(), "sk")
+	if err != nil {
+		t.Fatalf("Models = %v, want decoded list", err)
+	}
+	if len(list) != 1 || list[0].Alias != "claude-sonnet" {
+		t.Fatalf("list = %#v, want [claude-sonnet]", list)
 	}
 }
 

@@ -26,7 +26,7 @@ func TestModelArgsInjectsUnlessExplicitModelMetaOrSubcommand(t *testing.T) {
 		{[]string{"--help"}, []string{"--help"}},
 		{[]string{"-v"}, []string{"-v"}},
 		{[]string{"update"}, []string{"update"}},
-		{[]string{"uninstall", "npm:x"}, []string{"uninstall", "npm:x"}},
+		{[]string{"uninstall", "npm:x"}, []string{"--model", "m", "uninstall", "npm:x"}},
 		{[]string{"config", "list"}, []string{"config", "list"}},
 		{[]string{"--", "--model"}, []string{"--", "--model"}},
 	} {

@@ -1428,10 +1428,26 @@ func TestSetupPlacesChosenModelsInSlots(t *testing.T) {
 			want: "glm-5 glm-5 claude-opus-5-5 claude-opus-5-5 claude-sonnet-5-5 claude-haiku-5-5",
 		},
 		{
-			name:  "Aiven-owned claude alias is another vendor's model and no tier's stand-in",
+			name:  "Aiven-owned claude alias is another vendor's model and spare tier uses Anthropic stand-in",
 			table: append(catalogue("claude-sonnet-5-5", "claude-haiku-4-5", "glm-5"), aivenOpus),
 			picks: []string{"glm-5", "claude-opus-5-5"},
-			want:  "glm-5 glm-5 claude-opus-5-5 glm-5 claude-sonnet-5-5 claude-haiku-4-5",
+			want:  "glm-5 glm-5 claude-opus-5-5 claude-sonnet-5-5 claude-sonnet-5-5 claude-haiku-4-5",
+		},
+		{
+			name: "Aiven-owned sonnet does not block Anthropic haiku stand-in for spare tiers",
+			table: []models.Model{
+				{Alias: "claude-sonnet-5-5", Owner: "Aiven"},
+				{Alias: "claude-haiku-4-5", Owner: "anthropic"},
+				{Alias: "glm-5", Owner: "zai"},
+			},
+			picks: []string{"glm-5"},
+			want:  "glm-5 glm-5 claude-haiku-4-5 claude-haiku-4-5 claude-haiku-4-5 claude-haiku-4-5",
+		},
+		{
+			name:  "Aiven-owned claude alias alone never stands in for spare tiers",
+			table: append(catalogue("glm-5"), aivenOpus),
+			picks: []string{"glm-5"},
+			want:  "glm-5 glm-5 glm-5 glm-5 glm-5 glm-5",
 		},
 		{
 			name: "tier name matches in any case", table: catalogue("claude-opus-5-5", "Claude-Opus-4-6", "glm-5"),

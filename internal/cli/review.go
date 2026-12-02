@@ -44,11 +44,15 @@ func reviewMenu(pending []pendingPreview, allowBack bool) (string, []option, []r
 		}
 		back.detail = "change default provider or models"
 	}
-	opts := []option{
-		apply,
-		{label: "Show file changes", detail: "print the redacted diff, then ask again"},
+	opts := []option{apply}
+	acts := []reviewAction{actApply}
+	if slices.ContainsFunc(pending, func(item pendingPreview) bool { return len(item.write) > 0 }) {
+		opts = append(
+			opts,
+			option{label: "Show file changes", detail: "print the redacted diff, then ask again"},
+		)
+		acts = append(acts, actShowChanges)
 	}
-	acts := []reviewAction{actApply, actShowChanges}
 	if allowBack {
 		opts, acts = append(opts, back), append(acts, actBack)
 	}
@@ -131,7 +135,7 @@ func reviewAnswer(answer string, acts []reviewAction) (reviewAction, bool) {
 	case "", "y", "yes":
 		return actApply, true
 	case "v", "view":
-		return actShowChanges, true
+		return actShowChanges, slices.Contains(acts, actShowChanges)
 	case "n", "no":
 		return actDecline, true
 	case "c", "cancel":
@@ -148,6 +152,9 @@ func reviewAnswer(answer string, acts []reviewAction) (reviewAction, bool) {
 // showChanges prints the redacted diff of every pending tool, generated model lists collapsed, then diffNote.
 func showChanges(p presenter, pending []pendingPreview, table []models.Model) error {
 	for _, item := range pending {
+		if len(item.write) == 0 {
+			continue
+		}
 		_, diff, err := changes(item.files, table, item.names, true)
 		if err != nil {
 			return err
@@ -251,7 +258,7 @@ func printSummary(u ui, item pendingPreview, env config.Env, table []models.Mode
 func summaryRows(item pendingPreview, env config.Env, table []models.Model) []summaryRow {
 	t := item.target
 	model := resolvedToolModel(t.out.tool, env, table, t.plan, t.planSel)
-	rows := []summaryRow{{label: "Default model", values: []string{safe(model)}}}
+	rows := []summaryRow{{label: "Default model", values: []string{shownModel(model)}}}
 	if t.out.tool == "claude" {
 		rows = claudeRows(item, env, table, model)
 	}
@@ -270,7 +277,7 @@ func summaryRows(item pendingPreview, env config.Env, table []models.Model) []su
 			rows,
 			summaryRow{
 				label:  "Launcher model",
-				values: []string{safe(item.prefAlias) + ", saved in " + prefs},
+				values: []string{shownModel(item.prefAlias) + ", saved in " + prefs},
 			},
 		)
 	}
@@ -307,14 +314,17 @@ func claudeRows(
 	if !ok || written == "" {
 		written = effective
 	}
-	rows := []summaryRow{{label: "Default model", values: []string{safe(written)}}}
+	rows := []summaryRow{{label: "Default model", values: []string{shownModel(written)}}}
 	// Keep current can leave the user's own settings file on a model of its own, which plain claude then runs.
 	if native, ok := claudeFileMenu(
 		item.files,
 		"settings.json",
 	); ok && native.Default != "" &&
 		native.Default != written {
-		rows = append(rows, summaryRow{label: "Plain claude", values: []string{safe(native.Default)}})
+		rows = append(
+			rows,
+			summaryRow{label: "Plain claude", values: []string{shownModel(native.Default)}},
+		)
 	}
 	if row, ok := projectPinRow(item, env, table, written); ok {
 		rows = append(rows, row)
@@ -367,7 +377,7 @@ func claudeMenuRow(menu claude.Menu, ok bool) (summaryRow, bool) {
 	}
 	var values []string
 	if len(menu.Others) > 0 {
-		values = append(values, safe(strings.Join(menu.Others, ", ")))
+		values = append(values, shownModel(strings.Join(menu.Others, ", ")))
 	}
 	switch {
 	case menu.Discovery && len(values) > 0:

@@ -526,24 +526,66 @@ func TestClaudeDefaultFollowsCatalogueOwnership(t *testing.T) {
 	}
 }
 
-// A saved launcher preference does not make a tool with no Aiven config files read as configured, yet its model
-// is still offered as Keep current.
-// Mutant: toolBadge returns configured for any present, granted existing model whatever the tool.
+// A saved launcher preference or unwired native model setting does not make a tool read as configured.
 func TestSavedPreferenceAloneLeavesBadgeNew(t *testing.T) {
-	s := newSession(t, newGatewayDouble(t)).loggedIn(keyProduction)
-	s.runner.missing = []string{"opencode", "codex", "claude", "omp"}
-	prefs := map[string]string{"pi": "deepseek-v3.2"}
-	if err := config.SaveModelPrefs(s.fakeHome, s.env.BaseURL, prefs, nil); err != nil {
-		t.Fatal(err)
-	}
-	s.deps.Prompter = &scriptedPrompter{answers: []string{"pi", "", "n", "1"}}
-	r := s.run("setup", "--plain")
-	if !strings.Contains(r.stderr, "Pi (pi) — new\n") ||
-		strings.Contains(r.stderr, "Pi (pi) — configured") {
-		t.Errorf("badge is not new: %q", r.stderr)
-	}
-	if !strings.Contains(r.stderr, "Keep current (deepseek-v3.2)") {
-		t.Errorf("Keep current not offered: %q", r.stderr)
+	for _, tc := range []struct {
+		name  string
+		tool  string
+		label string
+		setup func(t *testing.T, s *session)
+		want  string
+	}{
+		{
+			name:  "pi saved preference alone",
+			tool:  "pi",
+			label: "Pi (pi)",
+			setup: func(t *testing.T, s *session) {
+				prefs := map[string]string{"pi": "deepseek-v3.2"}
+				if err := config.SaveModelPrefs(s.fakeHome, s.env.BaseURL, prefs, nil); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "Keep current (deepseek-v3.2)",
+		},
+		{
+			name:  "claude unwired settings with granted model",
+			tool:  "claude",
+			label: "Claude Code (claude)",
+			setup: func(t *testing.T, s *session) {
+				s.writeUserSettings("settings.json", `{"model":"claude-sonnet-5-5"}`)
+			},
+		},
+		{
+			name:  "codex unwired profile with granted model",
+			tool:  "codex",
+			label: "Codex (codex)",
+			setup: func(t *testing.T, s *session) {
+				writeFile(
+					t,
+					filepath.Join(s.fakeHome, ".codex", "aiven.config.toml"),
+					"model_provider = \"aiven\"\nmodel = \"gpt-5.4\"\n",
+				)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSession(t, newGatewayDouble(t)).loggedIn(keyProduction)
+			for _, other := range []string{"pi", "opencode", "codex", "claude", "omp"} {
+				if other != tc.tool {
+					s.runner.missing = append(s.runner.missing, other)
+				}
+			}
+			tc.setup(t, s)
+			s.deps.Prompter = &scriptedPrompter{answers: []string{tc.tool, "", "n", "1"}}
+			r := s.run("setup", "--plain")
+			if !strings.Contains(r.stderr, tc.label+" — new\n") ||
+				strings.Contains(r.stderr, tc.label+" — configured") {
+				t.Errorf("badge is not new: %q", r.stderr)
+			}
+			if tc.want != "" && !strings.Contains(r.stderr, tc.want) {
+				t.Errorf("%q not offered: %q", tc.want, r.stderr)
+			}
+		})
 	}
 }
 

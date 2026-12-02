@@ -1751,19 +1751,32 @@ func TestCustomizeHubSanitizesDraftLabels(t *testing.T) {
 	}
 }
 
-// A key pasted into a model field by mistake is not printed back in setup's messages about that field.
+// A key pasted into a model field by mistake is not printed back in setup's messages about that field,
+// and rendered errors and inline menu paths strip ANSI escapes.
 func TestModelShapedLikeKeyIsHiddenInSetupMessages(t *testing.T) {
 	t.Parallel()
 	key := "AVNS_" + strings.Repeat("a", 24)
 	c := configuredModel{overrideFile: "/p/.claude/settings.local.json", overrideModel: key}
 	env := config.Env{UserHome: "/home/u"}
+	var renderedFail, renderedRail strings.Builder
+	refusal := notGranted(env.UserHome, "/p/\x1b[31msettings.json", key, nil).Error()
+	fail(Deps{Stderr: &renderedFail}, refusal)
+	newUI(&renderedRail, false, nil, true).railWarn(refusal)
 	for name, got := range map[string]string{
-		"warning": projectOverrideWarning(env, "claude", c),
-		"note":    projectOverrideNote(env, "avn-aig", c),
-		"refusal": notGranted(env.UserHome, "/p/settings.json", key, nil).Error(),
+		"warning":  projectOverrideWarning(env, "claude", c),
+		"note":     projectOverrideNote(env, "avn-aig", c),
+		"refusal":  renderedFail.String(),
+		"railWarn": renderedRail.String(),
 	} {
 		if strings.Contains(got, key) || !strings.Contains(got, "<redacted>") {
 			t.Errorf("%s printed the key: %q", name, got)
 		}
+		if strings.ContainsRune(got, '\x1b') {
+			t.Errorf("%s kept escape sequence: %q", name, got)
+		}
+	}
+	target := &setupTarget{nativeFile: "/home/u/.claude/\x1b[31msettings.json"}
+	if got := nativeDefaultFile(target, env); strings.ContainsRune(got, '\x1b') {
+		t.Errorf("nativeDefaultFile kept escape sequence: %q", got)
 	}
 }

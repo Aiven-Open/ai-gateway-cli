@@ -22,27 +22,44 @@ func ModelPrefsPath(userHome string) string {
 	return filepath.Join(userHome, filepath.FromSlash(ModelPrefsFile))
 }
 
-// checkPrefsParents refuses any symlinked or non-directory component between userHome and ModelPrefsPath.
+// checkPrefsParents allows a symlinked ~/.config directory (matching creds.Load and creds.Write)
+// while refusing a non-directory or dangling ~/.config and any symlinked or non-directory
+// ~/.config/aiven.
 func checkPrefsParents(userHome string) error {
-	cur := filepath.Clean(userHome)
-	for _, part := range []string{".config", "aiven"} {
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
+	configDir := filepath.Join(userHome, ".config")
+	info, err := os.Lstat(configDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", configDir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		info, err = os.Stat(configDir)
 		if err != nil {
-			return fmt.Errorf("inspect %s: %w", cur, err)
+			return fmt.Errorf("inspect %s: %w", configDir, err)
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is not a regular directory; fix or move it, then retry", cur)
-		}
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory; fix or move it, then retry", configDir)
+	}
+	aivenDir := filepath.Join(configDir, "aiven")
+	info, err = os.Lstat(aivenDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", aivenDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a regular directory; fix or move it, then retry", aivenDir)
 	}
 	return nil
 }
 
 // LoadModelPrefs reads the per-gateway, per-tool model preference map from userHome.
-// A missing file returns an empty map and a nil error. Symlinked parent directories or files are refused.
+// A missing file returns an empty map and a nil error. A symlinked ~/.config directory is
+// accepted; symlinked ~/.config/aiven directories or files are refused.
 func LoadModelPrefs(userHome string) (map[string]map[string]string, error) {
 	if userHome == "" {
 		return nil, ErrNoHome
@@ -100,7 +117,8 @@ func LoadModelPref(userHome, origin, tool string) (string, error) {
 }
 
 // SaveModelPrefs atomically merges updates (tool -> alias) for origin into userHome's
-// model preference file with mode 0600, refusing symlinked parent directories. An empty alias removes that tool.
+// model preference file with mode 0600, accepting a symlinked ~/.config directory while refusing a
+// symlinked ~/.config/aiven directory. An empty alias removes that tool.
 func SaveModelPrefs(
 	userHome, origin string,
 	updates map[string]string,
@@ -145,7 +163,11 @@ func SaveModelPrefs(
 		}
 		return write(ModelPrefsPath(userHome), buf.Bytes(), 0o600)
 	}
-	dir, err := fsutil.OpenDir(userHome, filepath.Join(".config", "aiven"))
+	configDir := filepath.Join(userHome, ".config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		return fmt.Errorf("write %s: %w", ModelPrefsPath(userHome), err)
+	}
+	dir, err := fsutil.OpenDir(configDir, "aiven")
 	if err != nil {
 		return fmt.Errorf("write %s: %w", ModelPrefsPath(userHome), err)
 	}
