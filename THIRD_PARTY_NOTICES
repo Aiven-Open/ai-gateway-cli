@@ -6,7 +6,7 @@ The application's own license is in LICENSE.
 
 Component: Go go1.27.4
 Component: golang.org/x/sys v0.50.0
-Component: golang.org/x/term v0.47.0
+Component: golang.org/x/term v0.48.0
 
 Copyright 2009 The Go Authors.
 
@@ -36,7 +36,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-Component: github.com/aymanbagabas/go-udiff v0.4.1
+Component: github.com/aymanbagabas/go-udiff v0.4.2
 
 Copyright (c) 2009 The Go Authors. All rights reserved.
 
