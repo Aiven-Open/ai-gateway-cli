@@ -238,7 +238,10 @@ func checkProtocols(
 
 	if len(uncached) > 0 && !authFailed.Load() {
 		run.p.ui.railNote(
-			"Sending one 1-token check per configured protocol and model (may incur usage).",
+			fmt.Sprintf(
+				"Sending one %d-token check per configured protocol and model (may incur usage).",
+				gateway.ProbeMaxTokens,
+			),
 		)
 		probeCtx, cancelProbes := context.WithTimeout(ctx, probeBudget)
 		defer cancelProbes()

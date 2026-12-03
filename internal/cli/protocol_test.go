@@ -157,7 +157,7 @@ func TestSetupChecksConfiguredProtocolsAndWritesOnlyReadyTools(t *testing.T) {
 					// Pi and OMP check Chat Completions with gpt-oss-120b, OpenCode with claude-sonnet: one model's
 					// refusal must not fail a tool that checked another.
 					if body["model"] != "gpt-oss-120b" && body["model"] != "claude-sonnet" ||
-						body["max_tokens"] != float64(1) {
+						body["max_tokens"] != float64(16) {
 						t.Errorf("chat body = %v", body)
 					}
 					if body["model"] == "claude-sonnet" {
@@ -167,12 +167,12 @@ func TestSetupChecksConfiguredProtocolsAndWritesOnlyReadyTools(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					_, _ = w.Write([]byte(`{"error":{"message":"Unrecognized request argument supplied: store"}}`))
 				case "/v1/messages":
-					if body["model"] != "claude-sonnet" || body["max_tokens"] != float64(1) {
+					if body["model"] != "claude-sonnet" || body["max_tokens"] != float64(16) {
 						t.Errorf("messages body = %v", body)
 					}
 					_, _ = w.Write([]byte(`{"type":"message","content":[]}`))
 				case "/v1/responses":
-					if body["model"] != "gpt-6.1-sol" || body["max_output_tokens"] != float64(1) {
+					if body["model"] != "gpt-6.1-sol" || body["max_output_tokens"] != float64(16) {
 						t.Errorf("responses body = %v", body)
 					}
 					_, _ = w.Write([]byte(`{"object":"response","output":[]}`))

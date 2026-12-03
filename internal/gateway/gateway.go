@@ -30,6 +30,10 @@ const Timeout = 10 * time.Second
 
 const maxBody = 10 << 20
 
+// ProbeMaxTokens is the probe output budget: it is the measured minimum of a reasoning model the gateway serves,
+// and smaller budgets are rejected. A model needing more than ProbeMaxTokens is not covered by this check.
+const ProbeMaxTokens = 16
+
 var (
 	// ErrUnauthorized is a 401: the key is unknown, revoked or expired.
 	ErrUnauthorized = errors.New("key rejected by gateway (401)")
@@ -157,13 +161,13 @@ func (c Client) Probe(
 	switch protocol {
 	case models.ChatCompletions, models.Messages:
 		payload["messages"] = []map[string]string{{"role": "user", "content": "hi"}}
-		payload["max_tokens"] = 1
+		payload["max_tokens"] = ProbeMaxTokens
 		path, field = "/v1/chat/completions", "choices"
 		if protocol == models.Messages {
 			path, field = "/v1/messages", "content"
 		}
 	case models.Responses:
-		payload["input"], payload["max_output_tokens"] = "hi", 1
+		payload["input"], payload["max_output_tokens"] = "hi", ProbeMaxTokens
 		path, field = "/v1/responses", "output"
 	default:
 		return 0, fmt.Errorf("unresolved inference protocol")
