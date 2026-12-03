@@ -4,7 +4,25 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - go
+    # Linked Go module bumps require reviewing licenses and updating THIRD_PARTY_NOTICES
+    # in lockstep, so group monthly updates into a single PR.
+    groups:
+      go-dependencies:
+        patterns:
+          - "*"
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - github_actions
+    groups:
+      github-actions:
+        patterns:
+          - "*"
