@@ -64,7 +64,7 @@ the eight npm tarballs.
   child process on Windows).
 - `internal/fsutil`: regular-file checks, directory-handle traversal,
   exclusive `.bak` backups and atomic file replacement.
-- `internal/gateway`: `/v1/models` client and 1-token protocol checks.
+- `internal/gateway`: `/v1/models` client and protocol checks with a small output budget.
 - `internal/harness/{claude,codex,omp,opencode,pi}`: per-tool config
   inspection, in-place JSON/TOML/YAML editing and launch argument wiring.
 - `internal/models`: protocol routing and publisher grouping

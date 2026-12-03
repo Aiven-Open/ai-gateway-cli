@@ -145,7 +145,7 @@ because plain `claude` started in that folder would read the file.
 
 Next, `setup` prints one dimmed usage notice and probes each distinct
 uncached `(protocol, model)` concurrently (Chat Completions, Messages or
-Responses, 1 output token each) with a live spinner on styled terminals and
+Responses, 16 output tokens each) with a live spinner on styled terminals and
 deterministic sorted status rows with elapsed latency. Completed probe
 results are memoized across `Back` navigation so stepping back and forward
 never re-sends already-verified probes. These basic checks may incur usage. A check that failed is sent again after

@@ -4,6 +4,7 @@ package gateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -100,7 +101,7 @@ func TestRedirectIsNotFollowedAndKeyNotForwarded(t *testing.T) {
 	}
 }
 
-func TestProbeSendsOneTokenCompletionAndMapsStatus(t *testing.T) {
+func TestProbeSendsMinimalCompletionAndMapsStatus(t *testing.T) {
 	cases := []struct {
 		status int
 		check  func(error) bool
@@ -141,7 +142,7 @@ func TestProbeSendsOneTokenCompletionAndMapsStatus(t *testing.T) {
 			if !tc.check(err) {
 				t.Fatalf("err = %v", err)
 			}
-			want := `POST /v1/chat/completions Bearer sk {"max_tokens":1,"messages":[{"content":"hi","role":"user"}],"model":"m\"1"}`
+			want := `POST /v1/chat/completions Bearer sk {"max_tokens":16,"messages":[{"content":"hi","role":"user"}],"model":"m\"1"}`
 			if got != want {
 				t.Errorf("request = %s, want %s", got, want)
 			}
@@ -160,6 +161,44 @@ func TestProbeSendsOneTokenCompletionAndMapsStatus(t *testing.T) {
 		&unreachable,
 	) {
 		t.Fatalf("closed server: err = %v, want UnreachableError", err)
+	}
+}
+
+// A model may require a minimum output budget, as ergo-1.0 does on ai.aiven.io at
+// 16 tokens; the probe must send enough that the check does not reject it.
+func TestProbeBudgetSatisfiesAMinimumOutputBudgetModel(t *testing.T) {
+	const minimum = 16
+	for _, tc := range []struct {
+		name     string
+		protocol models.Protocol
+		field    string
+		body     string
+	}{
+		{"chat completions", models.ChatCompletions, "max_tokens", `{"choices":[]}`},
+		{"messages", models.Messages, "max_tokens", `{"content":[]}`},
+		{"responses", models.Responses, "max_output_tokens", `{"output":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&payload)
+				budget, _ := payload[tc.field].(float64)
+				sent = int(budget)
+				if sent < minimum {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"minimum output budget not met"}}`))
+					return
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			_, err := gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}.
+				Probe(context.Background(), "sk", "model", tc.protocol)
+			if err != nil {
+				t.Fatalf("Probe sent %d tokens, below the model's minimum %d: %v", sent, minimum, err)
+			}
+		})
 	}
 }
 
