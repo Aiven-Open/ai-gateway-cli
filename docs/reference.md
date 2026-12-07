@@ -73,7 +73,10 @@ layers), interactive `setup` runs three reversible steps before review:
    `Keep unchanged (refuse setup)`. Fresh Codex setup highlights the preset
    matching its automatic default (`OpenAI` when the OpenAI preset is
    available, and the first choice when no preset matches) while keeping the
-   preset order unchanged.
+   preset order unchanged. When no preset matches the granted models, Codex,
+   Pi, OpenCode and OMP offer `Recommended defaults`, the catalogue's
+   default model, before `Custom model…`; it replaces a configured model
+   rather than keeping it.
 3. **Default provider:** asks *"Use Aiven AI Gateway as the default?"*,
    defaulting to `Yes` for all selected tools, with options to keep
    launcher-only (`avn-aig launch`) or choose per tool (naming
@@ -86,7 +89,8 @@ models whenever Anthropic models are granted and removes any stale
 `ANTHROPIC_CUSTOM_MODEL_OPTION`. A shared vendor preset in the Default model
 step sets Claude Code's default model, and the custom model option when that
 model is not one of the tier models. The tiers stay on granted Claude models. On
-a key with no Anthropic models every tier takes the chosen model. On the
+a key with no Anthropic models Claude Code takes the whole preset, so a preset's
+fast model goes in the haiku tier. On the
 single-model path, taken by a shared vendor model or by `Recommended defaults`
 when no preset fits, the chosen model replaces any non-blank
 `env.ANTHROPIC_MODEL`. `Keep current`, `--yes` and the shared
@@ -98,7 +102,9 @@ own menu resets them.
 models and up to five models from other vendors; a sixth is refused. The
 arrow-key list refuses it where you tick it, and plain mode refuses the answer
 and asks again. A model counts as a Claude model when the gateway lists it under
-Anthropic, or names no publisher for it and its id starts with `claude-`. Then choose
+Anthropic, or names no publisher for it and its id starts with `claude-`. On a
+key with no Claude models, the list says up to five models without mentioning
+Claude models, and Review does not promise discovered Claude models. Then choose
 the default, which setup writes to `model`. A ticked Claude model goes in the
 tier its id names, and when two ticked models name the same tier the first
 ticked takes it. The other picks fill `ANTHROPIC_CUSTOM_MODEL_OPTION` first,
@@ -427,8 +433,10 @@ model picked later with `/model` keeps them.
 Codex setup writes the Aiven provider in `~/.codex/config.toml` and the
 dedicated profile in `~/.codex/aiven.config.toml` (plus top-level
 model/provider in `config.toml` when Aiven becomes the native default). It
-validates both TOML files and keeps an existing dedicated profile's model,
-MCP servers and unrelated settings while updating the Aiven wiring.
+validates both TOML files and keeps an existing dedicated profile's MCP
+servers and unrelated settings while updating the Aiven wiring. It keeps the
+profile's model on `Keep current` and unattended (`--yes`) reruns, and
+replaces it when you choose another model.
 
 Codex no longer reads profiles from `config.toml`, so setup moves the
 settings of a legacy `[profiles.aiven]` table into `aiven.config.toml`,

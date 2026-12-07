@@ -1526,6 +1526,28 @@ func TestSetupChoosesModelsForClaudeCode(t *testing.T) {
 			says:  []string{claudeLimitNote, claudePlainLimit},
 		},
 		{
+			name: "without Claude models every pick counts", catalogue: openWeightSixCatalogue,
+			answers: []selectAnswer{
+				{picked: []int{1}}, {picked: []int{0, 1, 2, 3, 4}}, {picked: []int{0}}, {picked: []int{1}}, {picked: []int{0}},
+			},
+			slots: "qwen3-coder-30b qwen3-coder-30b gemma-3-27b kimi-k3 gpt-oss-20b glm-4.7-flash",
+			check: func(t *testing.T, _ string, asked []choice) {
+				five := []bool{true, true, true, true, true, false}
+				if got := asked[1].refuse(five, 5); got != allLimitRefusal {
+					t.Errorf("sixth tick: %q, want the refusal", got)
+				}
+				if got, want := asked[1].status(five), "Up to 5 models, 5 chosen."; got != want {
+					t.Errorf("status %q, want %q", got, want)
+				}
+			},
+		},
+		{
+			name: "plain list without Claude models refuses six", catalogue: openWeightSixCatalogue,
+			plain: []string{"2", "1,2,3,4,5,6", "1,2", "1", "n", "1"},
+			slots: "qwen3-coder-30b qwen3-coder-30b gemma-3-27b qwen3-coder-30b qwen3-coder-30b qwen3-coder-30b",
+			says:  []string{allLimitNote, allPlainLimit},
+		},
+		{
 			name: "plain list takes ids and Back keeps picks", catalogue: claudeMixCatalogue,
 			plain: []string{"2", "gemini-4-neon,gpt-6-astra", "b", "", "2", "n", "1"},
 			slots: "gpt-6-astra gemini-4-neon gpt-6-astra claude-opus-5-5 claude-sonnet-5-5 claude-haiku-5-5",
@@ -1672,8 +1694,19 @@ func TestClaudeModelListsPrintCatalogueTextWithoutControlCharacters(t *testing.T
 	}
 }
 
-// A shared vendor preset is Claude Code's default model only: its tiers stay on granted Claude models.
-func TestSharedVendorPresetSetsClaudeCodeDefaultOnly(t *testing.T) {
+// openWeightSixCatalogue grants six open-weight models and no Claude model.
+const openWeightSixCatalogue = `[
+	{"id":"glm-5","owned_by":"Z.ai"},
+	{"id":"glm-4.7-flash","owned_by":"Z.ai"},
+	{"id":"kimi-k3","owned_by":"Moonshot"},
+	{"id":"qwen3-coder-30b","owned_by":"Alibaba"},
+	{"id":"gpt-oss-20b","owned_by":"OpenAI"},
+	{"id":"gemma-3-27b","owned_by":"Google"}
+]`
+
+// A shared vendor preset is Claude Code's default model only: its tiers stay on granted Claude models. Without any,
+// Claude Code takes the whole preset, fast tier included.
+func TestSharedVendorPresetKeepsClaudeCodeTiersOnGrantedClaude(t *testing.T) {
 	t.Parallel()
 	const fable = `[
 	{"id":"claude-sonnet-5-5","owned_by":"Anthropic"},
@@ -1691,6 +1724,9 @@ func TestSharedVendorPresetSetsClaudeCodeDefaultOnly(t *testing.T) {
 		},
 		"granted fable keeps its tier": {
 			fable, 2, "glm-5 glm-5 claude-fable-5-2 claude-sonnet-5-5 claude-sonnet-5-5 claude-sonnet-5-5",
+		},
+		"no Claude model takes the preset tiers": {
+			openWeightSixCatalogue, 1, "glm-5 - glm-5 glm-5 glm-5 glm-4.7-flash",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1862,5 +1898,94 @@ func TestInlineCodexDefault(t *testing.T) {
 				t.Errorf("responses probes = %v, want [%s]", got, tc.wantModel)
 			}
 		})
+	}
+}
+
+// Without a curated preset, single-tool setup offers the automatic default by name, and picking it switches a
+// configured model rather than keeping it. No proprietary preset is offered for open-weight models.
+func TestSingleToolSetupWithoutPresetOffersRecommendedDefaults(t *testing.T) {
+	t.Parallel()
+	const fastOnly = `[
+	{"id":"gemma-3-27b","owned_by":"Google"},
+	{"id":"gpt-oss-20b","owned_by":"OpenAI"},
+	{"id":"qwen3-coder-30b","owned_by":"Alibaba"}
+]`
+	srv, _ := inlineGateway(t, fastOnly)
+	env, home := inlineSetupEnv(t, srv.URL)
+	setup := func(answers ...selectAnswer) choice {
+		t.Helper()
+		p := &inlineSetupPrompter{
+			secret:           "synthetic-key",
+			scriptedSelector: scriptedSelector{answers: answers},
+		}
+		var stderr strings.Builder
+		deps := inlineDeps(p, &stderr)
+		deps.HTTP = srv.Client()
+		if code := Run(
+			t.Context(),
+			[]string{"setup", "codex"},
+			env,
+			deps,
+		); code != 0 ||
+			len(p.answers) != 0 {
+			t.Fatalf("exit %d, %d answers left:\n%s", code, len(p.answers), stderr.String())
+		}
+		return p.asked[0]
+	}
+	// Custom model…, its list, launch only, Apply.
+	first := setup(pick(1), pick(2), pick(1), pick(0))
+	def := first.options[0].detail
+	if got := optionLabels(
+		first,
+	); !slices.Equal(got, []string{"Recommended defaults", "Custom model…"}) ||
+		first.cursor != 0 ||
+		def == "" {
+		t.Errorf("fresh menu = %q, cursor %d, default %q", got, first.cursor, def)
+	}
+	custom := codexProfileModel(t, home)
+	if custom == def {
+		t.Fatalf("custom pick %q is the default; choose another", custom)
+	}
+	// Recommended defaults, launch only, Apply.
+	again := setup(pick(1), pick(1), pick(0))
+	want := []string{"Keep current (" + custom + ")", "Recommended defaults", "Custom model…"}
+	if got := optionLabels(again); !slices.Equal(got, want) || again.cursor != 0 {
+		t.Errorf("configured menu = %q, cursor %d; want %q, cursor 0", got, again.cursor, want)
+	}
+	if got := codexProfileModel(t, home); got != def {
+		t.Errorf("profile model = %q, want the default %q", got, def)
+	}
+	for _, tc := range []struct {
+		name   string
+		table  []models.Model
+		labels []string
+		main   string
+	}{
+		{"single open-weight model", []models.Model{{Alias: "glm-5", Owner: "Z.ai"}}, []string{"Open-weight", "Custom model…"}, "glm-5"},
+		{
+			"fast open-weight only",
+			[]models.Model{{Alias: "gpt-oss-20b", Owner: "OpenAI"}, {Alias: "gemma-3-27b", Owner: "Google"}},
+			[]string{"Recommended defaults", "Custom model…"}, "gpt-oss-20b",
+		},
+	} {
+		for _, tool := range []string{"codex", "pi", "opencode", "omp"} {
+			_, _, items, _ := buildModelMenu(tool, config.Env{}, tc.table, configuredModel{}, 1, 1)
+			var labels []string
+			for _, it := range items {
+				labels = append(labels, it.option.label)
+			}
+			main, _ := items[0].sel.ResolveMain(tc.table)
+			if !slices.Equal(labels, tc.labels) || main != tc.main {
+				t.Errorf(
+					"%s, %s: menu %q selects %q first; want %q selecting %q",
+					tc.name,
+					tool,
+					labels,
+					main,
+					tc.labels,
+					tc.main,
+				)
+			}
+		}
 	}
 }
