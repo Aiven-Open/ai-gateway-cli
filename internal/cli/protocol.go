@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -214,9 +215,9 @@ func collectProtocolChecks(
 	return plan, false
 }
 
-// checkProtocols sends at most one minimal request for each distinct uncached (protocol, model) concurrently under one
-// stderr owner, memoizing completed results in cache across Back navigation and failing each tool only on its own
-// dependencies (unless authentication fails).
+// checkProtocols sends at most one minimal request for each distinct uncached (protocol, model)
+// concurrently under one stderr owner, memoizing successes and terminal quota errors across Back
+// navigation and failing each tool only on its own dependencies (unless authentication fails).
 func checkProtocols(
 	ctx context.Context,
 	gw gateway.Client,
@@ -311,7 +312,7 @@ func checkProtocols(
 			checks[idx].status = res.status
 			checks[idx].err = res.err
 			checks[idx].duration = res.duration
-			if cache != nil && res.err == nil { // a failed check is sent again after Back
+			if cache != nil && cacheableProbeResult(res.err) {
 				cache[checks[idx].key] = res
 			}
 		}
@@ -344,6 +345,18 @@ func checkProtocols(
 		}
 	}
 	return ready
+}
+
+// cacheableProbeResult retains successes and terminal non-retryable 429 quota/budget failures
+// across Back navigation while allowing transient errors (such as 5xx or retryable 429) to be
+// retried.
+func cacheableProbeResult(err error) bool {
+	if err == nil || errors.Is(err, gateway.ErrUpstreamQuotaExceeded) ||
+		errors.Is(err, gateway.ErrBudgetExceeded) {
+		return true
+	}
+	var he *gateway.HTTPError
+	return errors.As(err, &he) && he.Status == http.StatusTooManyRequests && !he.Retryable()
 }
 
 func printProtocolResult(u ui, check protocolCheck) {

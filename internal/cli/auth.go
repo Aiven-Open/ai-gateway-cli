@@ -44,11 +44,12 @@ func login(ctx context.Context, env config.Env, deps Deps) int {
 	p.ui.command(4, deps.command()+" setup <harness>")
 	stdoutPlain := deps.Term.NoVT || deps.Term.StdoutNoVT
 	renderModels(
-		newUI(
+		newUIWithEnv(
 			deps.Stdout,
 			deps.Term.StdoutTTY && !stdoutPlain,
 			deps.Term.StdoutWidth,
 			stdoutPlain || plainRequested(env.Environ),
+			env.Environ,
 		),
 		table,
 	)
@@ -65,11 +66,12 @@ func listModels(ctx context.Context, env config.Env, deps Deps) int {
 	}
 	stdoutPlain := deps.Term.NoVT || deps.Term.StdoutNoVT
 	renderModels(
-		newUI(
+		newUIWithEnv(
 			deps.Stdout,
 			deps.Term.StdoutTTY && !stdoutPlain,
 			deps.Term.StdoutWidth,
 			stdoutPlain || plainRequested(env.Environ),
+			env.Environ,
 		),
 		table,
 	)

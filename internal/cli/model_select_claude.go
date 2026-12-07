@@ -363,11 +363,15 @@ func otherCount(table []models.Model, aliases []string) int {
 	return n
 }
 
-// modelDetail is a model's display name, when it differs from its id, and its vendor.
+// modelDetail leads with any billing label so 60/80-column inline pickers keep it visible,
+// followed by display name (when distinct from id) and vendor.
 func modelDetail(m models.Model) string {
 	detail := safe(m.Group())
 	if name := safe(m.DisplayName()); name != "" && name != safe(m.Alias) {
 		detail = name + " · " + detail
+	}
+	if billing := modelBillingDetail(m); billing != "" {
+		detail = billing + " · " + detail
 	}
 	return detail
 }
@@ -382,6 +386,9 @@ func printGroupedModels(p presenter, groups []models.Group) {
 			entry := fmt.Sprintf("%d) %s", n, safe(m.Alias))
 			if name := safe(m.DisplayName()); name != "" && name != safe(m.Alias) {
 				entry += " (" + name + ")"
+			}
+			if billing := modelBillingDetail(m); billing != "" {
+				entry += " — " + billing
 			}
 			p.ui.line(6, entry)
 		}
