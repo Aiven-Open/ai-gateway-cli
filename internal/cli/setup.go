@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -319,6 +320,9 @@ func (s *setupSession) execute() int {
 	}
 	s.table = table
 	s.run.table = table
+	if note := providerBillingNote(table); note != "" {
+		s.p.ui.railNote(note)
+	}
 
 	// Step 3: Populate read-only baselines and live Beat 1 badges for every candidate.
 	s.inspectCandidates()
@@ -1086,7 +1090,8 @@ func fetchCatalogue(
 	return table, nil
 }
 
-// rejected classifies authentication only; schema/model refusals are request failures.
+// rejected classifies gateway key authentication (401) only; org policy, upstream auth, quota and
+// rate-limit errors must never trigger re-login or key replacement prompts.
 func rejected(err error) bool {
 	return errors.Is(err, gateway.ErrUnauthorized)
 }
@@ -1113,6 +1118,31 @@ func checkCandidate(
 	return nil, nil
 }
 
+// modelBillingDetail returns a terminal-safe billing label for m.
+func modelBillingDetail(m models.Model) string {
+	return safe(m.BillingLabel())
+}
+
+// providerBillingNote summarizes distinct provider-billed labels present in table, or "" when all
+// models use Aiven billing.
+func providerBillingNote(table []models.Model) string {
+	var labels []string
+	for _, m := range models.Sorted(table) {
+		if m.EffectiveBillingSource() != models.BillingSourceProvider {
+			continue
+		}
+		if lbl := modelBillingDetail(m); lbl != "" && !slices.Contains(labels, lbl) {
+			labels = append(labels, lbl)
+		}
+	}
+	if len(labels) == 0 {
+		return ""
+	}
+	slices.Sort(labels)
+	return "Provider billing: " + strings.Join(labels, ", ") +
+		" (usage is billed directly by the provider)."
+}
+
 // gatewayCategory names a failed request's cause without its details, which the error line that follows gives.
 func gatewayCategory(err error) string {
 	var unreachable *gateway.UnreachableError
@@ -1120,13 +1150,23 @@ func gatewayCategory(err error) string {
 	switch {
 	case errors.Is(err, gateway.ErrUnauthorized):
 		return "the gateway rejected the key"
+	case errors.Is(err, gateway.ErrProviderCredentialDisabled):
+		return "the organization's provider API key is paused"
+	case errors.Is(err, gateway.ErrUpstreamProviderAuth):
+		return "the upstream provider rejected the organization's credential"
+	case errors.Is(err, gateway.ErrUpstreamQuotaExceeded):
+		return "the upstream provider quota is exhausted"
+	case errors.Is(err, gateway.ErrBudgetExceeded):
+		return "the gateway budget is exceeded"
 	case errors.Is(err, gateway.ErrNoModels):
 		return "the key grants no models"
 	case errors.As(err, &unreachable) && unreachable.Timeout():
 		return "the gateway did not answer in time"
 	case errors.As(err, &unreachable):
 		return "the gateway could not be reached"
-	case errors.As(err, &he) && he.Status == 429:
+	case errors.As(err, &he) && he.Status == http.StatusTooManyRequests && he.RetryAfter > 0:
+		return fmt.Sprintf("the gateway is rate limiting requests (retry after %s)", he.RetryAfter)
+	case errors.As(err, &he) && he.Status == http.StatusTooManyRequests:
 		return "the gateway is rate limiting requests"
 	case errors.As(err, &he) && he.Status >= 500:
 		return "the gateway reported a server error"

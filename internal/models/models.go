@@ -7,7 +7,19 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+)
+
+// BillingSource identifies whether inference is billed by Aiven or directly by an upstream
+// provider.
+type BillingSource string
+
+const (
+	// BillingSourceAiven marks Aiven-billed models (the default when billing_source is omitted).
+	BillingSourceAiven BillingSource = "aiven"
+	// BillingSourceProvider marks models billed directly through an organization provider credential.
+	BillingSourceProvider BillingSource = "provider"
 )
 
 // Model is one granted alias. Prices and context are nullable: absent is not zero.
@@ -15,8 +27,12 @@ type Model struct {
 	Alias string
 	// Owner is the catalogue's owned_by and Name its display name; either is empty when the entry omits it.
 	Owner, Name string
-	InUSD1M     *float64
-	OutUSD1M    *float64
+	// Provider is the catalogue's upstream vendor identifier when supplied; empty when omitted.
+	Provider string
+	// BillingSource identifies who bills usage; empty defaults to BillingSourceAiven.
+	BillingSource BillingSource
+	InUSD1M       *float64
+	OutUSD1M      *float64
 	// CacheReadUSD1M and CacheWriteUSD1M price prompt-cache reads and writes per million tokens.
 	CacheReadUSD1M, CacheWriteUSD1M *float64
 	Context                         *int
@@ -142,10 +158,94 @@ func (m Model) IsNonChat() bool {
 	return false
 }
 
-// Priced reports whether m lists both base prices, every listed rate is finite and non-negative,
-// and at least one rate is positive. An all-zero price list leaves the harness's unknown-price default.
+// EffectiveBillingSource returns BillingSourceAiven when billing_source is empty or "aiven",
+// BillingSourceProvider when it is "provider", and the lower-cased unknown value otherwise.
+func (m Model) EffectiveBillingSource() BillingSource {
+	trimmed := strings.TrimSpace(string(m.BillingSource))
+	switch {
+	case trimmed == "" || strings.EqualFold(trimmed, string(BillingSourceAiven)):
+		return BillingSourceAiven
+	case strings.EqualFold(trimmed, string(BillingSourceProvider)):
+		return BillingSourceProvider
+	default:
+		return BillingSource(strings.ToLower(trimmed))
+	}
+}
+
+// BillingProvider returns the display name of the upstream provider for m, or "" when unknown.
+// It prefers the explicit catalogue provider field, then falls back to the reviewed publisher
+// rules in groups.go without prefix or placeholder-owner heuristics.
+func (m Model) BillingProvider() string {
+	if p := strings.TrimSpace(m.Provider); p != "" {
+		if label, ok := owners[strings.ToLower(p)]; ok {
+			return label
+		}
+		return p
+	}
+	if o := m.owner(); o != "" && o != "Aiven" {
+		return o
+	}
+	if k, ok := m.reviewed(); ok && k.publisher != "" {
+		return k.publisher
+	}
+	if o := m.owner(); o != "" {
+		return o
+	}
+	return ""
+}
+
+// FormatUSDPerMillion formats a single USD-per-million-tokens price as "$X / M", or "" when
+// invalid.
+func FormatUSDPerMillion(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return ""
+	}
+	if v == 0 {
+		v = 0
+	}
+	return "$" + strconv.FormatFloat(v, 'f', -1, 64) + " / M"
+}
+
+// BillingLabel formats how m is billed: "Billed by <Provider>" for provider-billed entries
+// (even when Aiven prices are null or zero), "$X / M" prices for Aiven-billed entries with a
+// positive rate (keeping explicit "$0 / M" on asymmetric prices), or "" when prices are absent,
+// all zero (such as the aiven-model router), or billing_source is unrecognized.
+func (m Model) BillingLabel() string {
+	switch m.EffectiveBillingSource() {
+	case BillingSourceProvider:
+		if provider := m.BillingProvider(); provider != "" {
+			return "Billed by " + provider
+		}
+		return "Billed by provider"
+	case BillingSourceAiven:
+		inOK, outOK := validPrice(m.InUSD1M), validPrice(m.OutUSD1M)
+		if !inOK && !outOK {
+			return ""
+		}
+		if inOK && outOK {
+			if *m.InUSD1M == 0 && *m.OutUSD1M == 0 {
+				return ""
+			}
+			return FormatUSDPerMillion(*m.InUSD1M) + " in · " +
+				FormatUSDPerMillion(*m.OutUSD1M) + " out"
+		}
+		if inOK {
+			return FormatUSDPerMillion(*m.InUSD1M) + " in"
+		}
+		return FormatUSDPerMillion(*m.OutUSD1M) + " out"
+	default:
+		return ""
+	}
+}
+
+// Priced reports whether m is billed by Aiven, lists both base prices, every listed rate is
+// finite and non-negative, and at least one rate is positive. An all-zero price list leaves the
+// harness's unknown-price default.
 func (m Model) Priced() bool {
-	if m.InUSD1M == nil || m.OutUSD1M == nil {
+	if m.EffectiveBillingSource() != BillingSourceAiven {
+		return false
+	}
+	if !validPrice(m.InUSD1M) || !validPrice(m.OutUSD1M) {
 		return false
 	}
 	hasPositive := false
@@ -153,10 +253,14 @@ func (m Model) Priced() bool {
 		if rate == nil {
 			continue
 		}
-		if *rate < 0 || math.IsNaN(*rate) || math.IsInf(*rate, 0) {
+		if !validPrice(rate) {
 			return false
 		}
 		hasPositive = hasPositive || *rate > 0
 	}
 	return hasPositive
+}
+
+func validPrice(p *float64) bool {
+	return p != nil && !math.IsNaN(*p) && !math.IsInf(*p, 0) && *p >= 0
 }

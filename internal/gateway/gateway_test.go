@@ -56,7 +56,7 @@ func TestModelsContextWindowFallsBackToMaxInput(t *testing.T) {
 				HTTP:    gateway.NewHTTPClient(),
 				BaseURL: srv.URL,
 			}.Models(
-				context.Background(),
+				t.Context(),
 				"sk",
 			)
 			if err != nil {
@@ -92,7 +92,7 @@ func TestRedirectIsNotFollowedAndKeyNotForwarded(t *testing.T) {
 	defer redirector.Close()
 
 	c := gateway.Client{HTTP: redirector.Client(), BaseURL: redirector.URL}
-	_, err := c.Models(context.Background(), "sk-secret")
+	_, err := c.Models(t.Context(), "sk-secret")
 
 	var httpErr *gateway.HTTPError
 	if !errors.As(err, &httpErr) || httpErr.Status != http.StatusTemporaryRedirect {
@@ -136,7 +136,7 @@ func TestProbeSendsMinimalCompletionAndMapsStatus(t *testing.T) {
 				HTTP:    gateway.NewHTTPClient(),
 				BaseURL: srv.URL,
 			}.Probe(
-				context.Background(),
+				t.Context(),
 				"sk",
 				"m\"1",
 				models.ChatCompletions,
@@ -154,7 +154,7 @@ func TestProbeSendsMinimalCompletionAndMapsStatus(t *testing.T) {
 	srv.Close()
 	var unreachable *gateway.UnreachableError
 	if _, err := (gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}).Probe(
-		context.Background(),
+		t.Context(),
 		"sk",
 		"m",
 		models.ChatCompletions,
@@ -196,7 +196,7 @@ func TestProbeBudgetSatisfiesAMinimumOutputBudgetModel(t *testing.T) {
 			}))
 			defer srv.Close()
 			_, err := gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}.
-				Probe(context.Background(), "sk", "model", tc.protocol)
+				Probe(t.Context(), "sk", "model", tc.protocol)
 			if err != nil {
 				t.Fatalf("Probe sent %d tokens, below the model's minimum %d: %v", sent, minimum, err)
 			}
@@ -217,7 +217,7 @@ func TestModelsDecodesMaxOutput(t *testing.T) {
 		HTTP:    gateway.NewHTTPClient(),
 		BaseURL: srv.URL,
 	}.Models(
-		context.Background(),
+		t.Context(),
 		"sk",
 	)
 	if err != nil || !reflect.DeepEqual(ms[0].MaxOutput, ptr(64000)) || ms[1].MaxOutput != nil ||
@@ -261,7 +261,7 @@ func TestModelsDecodesOwnerAndDisplayNameWithoutControlCharacters(t *testing.T) 
 				HTTP:    gateway.NewHTTPClient(),
 				BaseURL: srv.URL,
 			}.Models(
-				context.Background(),
+				t.Context(),
 				"sk",
 			)
 			if err != nil {
@@ -280,7 +280,7 @@ func TestProbeTimeoutNamesTheLimit(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 	c := gateway.Client{HTTP: &http.Client{Timeout: 50 * time.Millisecond}, BaseURL: srv.URL}
-	_, err := c.Probe(context.Background(), "sk", "m", models.Messages)
+	_, err := c.Probe(t.Context(), "sk", "m", models.Messages)
 	var unreachable *gateway.UnreachableError
 	if !errors.As(err, &unreachable) || !unreachable.Timeout() {
 		t.Fatalf("err = %v, want a timed-out UnreachableError", err)
@@ -306,7 +306,7 @@ func TestProbeLimitFollowsShorterContext(t *testing.T) {
 			)
 			defer srv.Close()
 			defer close(release)
-			ctx, cancel := context.WithTimeout(context.Background(), tc.timeout)
+			ctx, cancel := context.WithTimeout(t.Context(), tc.timeout)
 			defer cancel()
 			_, err := gateway.Client{
 				HTTP:    &http.Client{},
@@ -356,7 +356,7 @@ func TestModelsBodyTimeoutReturnsUnreachableTimeout(t *testing.T) {
 		}),
 	}
 	c := gateway.Client{HTTP: hc, BaseURL: srv.URL}
-	_, err := c.Models(context.Background(), "sk")
+	_, err := c.Models(t.Context(), "sk")
 	<-headersFlushed
 	if !gotHeaders.Load() {
 		t.Fatal("request timed out before receiving HTTP 200 response headers")
@@ -382,7 +382,7 @@ func TestModelsDecodesFirstDocumentWithoutWaitingForEOF(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 	c := gateway.Client{HTTP: &http.Client{Timeout: 50 * time.Millisecond}, BaseURL: srv.URL}
-	list, err := c.Models(context.Background(), "sk")
+	list, err := c.Models(t.Context(), "sk")
 	if err != nil {
 		t.Fatalf("Models = %v, want decoded list", err)
 	}
@@ -399,7 +399,7 @@ func TestProbeKeepsTruncatedBodyApartFromTimeout(t *testing.T) {
 	}))
 	defer srv.Close()
 	status, err := gateway.Client{HTTP: srv.Client(), BaseURL: srv.URL}.Probe(
-		context.Background(), "sk", "m", models.Messages,
+		t.Context(), "sk", "m", models.Messages,
 	)
 	var unreachable *gateway.UnreachableError
 	if status != http.StatusOK || err == nil || errors.As(err, &unreachable) ||
@@ -421,7 +421,7 @@ func TestModelsDecodesPricesAndDropsNegativeOnes(t *testing.T) {
 	}))
 	defer srv.Close()
 	ms, err := gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}.Models(
-		context.Background(), "sk",
+		t.Context(), "sk",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -444,5 +444,488 @@ func TestModelsDecodesPricesAndDropsNegativeOnes(t *testing.T) {
 	}
 	if ms[2].CacheReadUSD1M != nil || ms[2].CacheWriteUSD1M != nil {
 		t.Errorf("glm cache prices = %v %v", ms[2].CacheReadUSD1M, ms[2].CacheWriteUSD1M)
+	}
+}
+
+func TestModelsDecodesBillingSourceAndNullablePrices(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[` +
+			`{"id":"aiven-model","owned_by":"Aiven",` +
+			`"input_usd_per_million_tokens":0,"output_usd_per_million_tokens":0},` +
+			`{"id":"claude-sonnet-5-5","owned_by":"anthropic","billing_source":"provider",` +
+			`"input_usd_per_million_tokens":null,"output_usd_per_million_tokens":null},` +
+			`{"id":"gpt-6.1-sol","owned_by":"OpenAI","provider":"openai",` +
+			`"billing_source":"provider",` +
+			`"input_usd_per_million_tokens":0,"output_usd_per_million_tokens":0},` +
+			`{"id":"deepseek-v3.2","owned_by":"deepseek","billing_source":"aiven",` +
+			`"input_usd_per_million_tokens":0.15,"output_usd_per_million_tokens":0.6},` +
+			`{"id":"evil-provider","provider":"openai\u001b[31m","billing_source":"provider\u0007"},` +
+			`{"id":"unknown-source","owned_by":"Aiven","billing_source":"customer",` +
+			`"input_usd_per_million_tokens":0,"output_usd_per_million_tokens":0}` +
+			`]}`))
+	}))
+	defer srv.Close()
+
+	ms, err := gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}.Models(
+		t.Context(),
+		"sk",
+	)
+	if err != nil {
+		t.Fatalf("Models() error = %v", err)
+	}
+	if len(ms) != 6 {
+		t.Fatalf("len(ms) = %d, want 6", len(ms))
+	}
+
+	// Paid router aiven-model with zero prices defaults to aiven and is unlabelled, never "Free".
+	if ms[0].BillingSource != models.BillingSourceAiven || ms[0].BillingLabel() != "" ||
+		ms[0].Priced() {
+		t.Errorf("router model = %+v (label %q)", ms[0], ms[0].BillingLabel())
+	}
+
+	// Provider-billed Anthropic with null prices -> "Billed by Anthropic", nil prices, not Priced().
+	if ms[1].BillingSource != models.BillingSourceProvider ||
+		ms[1].InUSD1M != nil || ms[1].OutUSD1M != nil ||
+		ms[1].BillingLabel() != "Billed by Anthropic" || ms[1].Priced() {
+		t.Errorf("provider anthropic = %+v (label %q)", ms[1], ms[1].BillingLabel())
+	}
+
+	// Provider-billed OpenAI with numeric 0 prices -> "Billed by OpenAI", NEVER "Free".
+	if ms[2].BillingSource != models.BillingSourceProvider ||
+		ms[2].BillingLabel() != "Billed by OpenAI" || ms[2].Priced() {
+		t.Errorf("provider openai = %+v (label %q)", ms[2], ms[2].BillingLabel())
+	}
+
+	// Explicit aiven with nonzero prices -> formatted USD per million and Priced() == true.
+	if ms[3].BillingSource != models.BillingSourceAiven ||
+		ms[3].BillingLabel() != "$0.15 / M in · $0.6 / M out" || !ms[3].Priced() {
+		t.Errorf("aiven priced = %+v (label %q)", ms[3], ms[3].BillingLabel())
+	}
+
+	// Terminal control characters are stripped from provider and billing_source.
+	if strings.Contains(ms[4].Provider, "\x1b") || ms[4].Provider != "openai[31m" ||
+		ms[4].BillingSource != models.BillingSourceProvider {
+		t.Errorf("sanitized provider = %+v", ms[4])
+	}
+
+	// Unknown billing_source is preserved without defaulting to Aiven or labelling "Free".
+	if ms[5].BillingSource != models.BillingSource("customer") ||
+		ms[5].EffectiveBillingSource() != models.BillingSource("customer") ||
+		ms[5].BillingLabel() != "" || ms[5].Priced() {
+		t.Errorf("unknown billing_source = %+v (label %q)", ms[5], ms[5].BillingLabel())
+	}
+}
+
+func TestGatewayErrorClassification401403And429(t *testing.T) {
+	t.Parallel()
+
+	const key = "synthetic-gateway-key-0000"
+
+	cases := []struct {
+		name           string
+		status         int
+		headers        map[string]string
+		body           string
+		wantSentinel   error
+		wantUnauth     bool
+		wantRetryable  bool
+		wantCode       string
+		wantRetryAfter time.Duration
+		wantSubstrings []string
+		forbidStrings  []string
+	}{
+		{
+			name:           "401 remains ErrUnauthorized",
+			status:         http.StatusUnauthorized,
+			body:           `{"error":{"code":"access_denied","message":"Authentication Error"}}`,
+			wantSentinel:   gateway.ErrUnauthorized,
+			wantUnauth:     true,
+			wantRetryable:  false,
+			wantCode:       "access_denied",
+			wantSubstrings: []string{"key rejected by gateway (401)", "Authentication Error"},
+		},
+		{
+			name:   "403 provider_credential_disabled",
+			status: http.StatusForbidden,
+			body: `{"error":{"code":"provider_credential_disabled",` +
+				`"message":"Provider API key for Anthropic is paused. Resume it in Aiven Console to send requests.",` +
+				`"type":"permission_error"}}`,
+			wantSentinel:  gateway.ErrProviderCredentialDisabled,
+			wantUnauth:    false,
+			wantRetryable: false,
+			wantCode:      "provider_credential_disabled",
+			wantSubstrings: []string{
+				"provider API key is paused",
+				"403",
+				"provider_credential_disabled: Provider API key for Anthropic is paused.",
+			},
+			forbidStrings: []string{"[redacted]", "login"},
+		},
+		{
+			name:   "403 upstream_provider_auth_error redacts secrets without mangling message",
+			status: http.StatusForbidden,
+			body: `{"error":{"code":"upstream_provider_auth_error",` +
+				`"message":"Anthropic rejected api_key=sk-ant-secret-9999 with 401",` +
+				`"type":"upstream_auth_error"}}`,
+			wantSentinel:  gateway.ErrUpstreamProviderAuth,
+			wantUnauth:    false,
+			wantRetryable: false,
+			wantCode:      "upstream_provider_auth_error",
+			wantSubstrings: []string{
+				"organization administrator",
+				"test or rotate",
+				"403",
+				"Anthropic rejected api_key=[redacted]",
+			},
+			forbidStrings: []string{"sk-ant-secret-9999", "login"},
+		},
+		{
+			name:   "403 unclassified preserves HTTP 403 error without auth sentinel",
+			status: http.StatusForbidden,
+			body: `{"error":{"code":"web_search_not_supported_with_provider_credential",` +
+				`"message":"Web search disabled"}}`,
+			wantSentinel:  nil,
+			wantUnauth:    false,
+			wantRetryable: false,
+			wantCode:      "web_search_not_supported_with_provider_credential",
+			wantSubstrings: []string{
+				"gateway returned HTTP 403",
+				"web_search_not_supported_with_provider_credential: Web search disabled",
+			},
+		},
+		{
+			name:   "429 upstream_quota_exceeded is terminal",
+			status: http.StatusTooManyRequests,
+			headers: map[string]string{
+				"X-Should-Retry": "false",
+			},
+			body: `{"error":{"code":"upstream_quota_exceeded",` +
+				`"message":"Monthly quota exhausted"}}`,
+			wantSentinel:   gateway.ErrUpstreamQuotaExceeded,
+			wantUnauth:     false,
+			wantRetryable:  false,
+			wantCode:       "upstream_quota_exceeded",
+			wantRetryAfter: 0,
+			wantSubstrings: []string{"quota", "do not auto-retry", "429", "Monthly quota exhausted"},
+		},
+		{
+			name:   "429 budget_exceeded is terminal and ignores multi-day Retry-After",
+			status: http.StatusTooManyRequests,
+			headers: map[string]string{
+				"Retry-After": "2592000",
+			},
+			body: `{"error":{"code":"budget_exceeded",` +
+				`"message":"Monthly budget reached"}}`,
+			wantSentinel:   gateway.ErrBudgetExceeded,
+			wantUnauth:     false,
+			wantRetryable:  false,
+			wantCode:       "budget_exceeded",
+			wantRetryAfter: 0,
+			wantSubstrings: []string{
+				"budget exceeded",
+				"do not auto-retry",
+				"429",
+				"budget_exceeded: Monthly budget reached",
+			},
+			forbidStrings: []string{"retry after", "5m0s", "[redacted]"},
+		},
+		{
+			name:           "429 x-should-retry false without code is terminal and ignores Retry-After",
+			status:         http.StatusTooManyRequests,
+			headers:        map[string]string{"X-Should-Retry": "false", "Retry-After": "45"},
+			body:           `{"error":{"message":"Billing limit reached"}}`,
+			wantSentinel:   gateway.ErrUpstreamQuotaExceeded,
+			wantUnauth:     false,
+			wantRetryable:  false,
+			wantRetryAfter: 0,
+			wantSubstrings: []string{
+				"quota or billing exhausted",
+				"do not auto-retry",
+				"Billing limit reached",
+			},
+		},
+		{
+			name:           "429 transient Retry-After seconds parsed cleanly",
+			status:         http.StatusTooManyRequests,
+			headers:        map[string]string{"Retry-After": "42"},
+			body:           `{"error":{"code":"rate_limit_exceeded","message":"Slow down"}}`,
+			wantSentinel:   gateway.ErrRateLimited,
+			wantUnauth:     false,
+			wantRetryable:  true,
+			wantCode:       "rate_limit_exceeded",
+			wantRetryAfter: 42 * time.Second,
+			wantSubstrings: []string{"HTTP 429", "retry after 42s", "Slow down"},
+		},
+		{
+			name:           "429 transient Retry-After clamped to MaxRetryAfter",
+			status:         http.StatusTooManyRequests,
+			headers:        map[string]string{"Retry-After": "99999"},
+			body:           `{"error":{"message":"Try later"}}`,
+			wantSentinel:   gateway.ErrRateLimited,
+			wantUnauth:     false,
+			wantRetryable:  true,
+			wantRetryAfter: gateway.MaxRetryAfter,
+			wantSubstrings: []string{"HTTP 429", "retry after 5m0s", "Try later"},
+		},
+		{
+			name:   "429 transient Retry-After HTTP-date parsed against Date header",
+			status: http.StatusTooManyRequests,
+			headers: map[string]string{
+				"Date":        "Mon, 07 Dec 2026 03:00:00 GMT",
+				"Retry-After": "Mon, 07 Dec 2026 03:00:25 GMT",
+			},
+			body:           `{"error":{"message":"Rate limited"}}`,
+			wantSentinel:   gateway.ErrRateLimited,
+			wantUnauth:     false,
+			wantRetryable:  true,
+			wantRetryAfter: 25 * time.Second,
+			wantSubstrings: []string{"HTTP 429", "retry after 25s"},
+		},
+		{
+			name:           "429 invalid or zero Retry-After drops delay safely",
+			status:         http.StatusTooManyRequests,
+			headers:        map[string]string{"Retry-After": "-10"},
+			body:           `{"message":"rate limit"}`,
+			wantSentinel:   gateway.ErrRateLimited,
+			wantUnauth:     false,
+			wantRetryable:  true,
+			wantRetryAfter: 0,
+			wantSubstrings: []string{"gateway returned HTTP 429: rate limit"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				for k, v := range tc.headers {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			status, err := (gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}).Probe(
+				t.Context(),
+				key,
+				"claude-sonnet-5-5",
+				models.Messages,
+			)
+			if status != tc.status {
+				t.Fatalf("status = %d, want %d", status, tc.status)
+			}
+			if hits.Load() != 1 {
+				t.Fatalf("requests = %d, want 1 (must not auto-retry)", hits.Load())
+			}
+			if errors.Is(err, gateway.ErrUnauthorized) != tc.wantUnauth {
+				t.Errorf("errors.Is(ErrUnauthorized) = %v, want %v (err=%v)",
+					errors.Is(err, gateway.ErrUnauthorized), tc.wantUnauth, err)
+			}
+			if tc.wantSentinel != nil && !errors.Is(err, tc.wantSentinel) {
+				t.Errorf("errors.Is(%v) = false (err=%v)", tc.wantSentinel, err)
+			}
+			if errors.Is(tc.wantSentinel, gateway.ErrRateLimited) &&
+				errors.Is(err, gateway.ErrUpstreamQuotaExceeded) {
+				t.Errorf("transient 429 matched ErrUpstreamQuotaExceeded: %v", err)
+			}
+			if errors.Is(tc.wantSentinel, gateway.ErrUpstreamQuotaExceeded) &&
+				errors.Is(err, gateway.ErrRateLimited) {
+				t.Errorf("terminal 429 matched ErrRateLimited: %v", err)
+			}
+
+			var he *gateway.HTTPError
+			if !errors.As(err, &he) {
+				t.Fatalf("err = %T, want *gateway.HTTPError", err)
+			}
+			if he.Code != tc.wantCode {
+				t.Errorf("Code = %q, want %q", he.Code, tc.wantCode)
+			}
+			if he.Retryable() != tc.wantRetryable {
+				t.Errorf("Retryable() = %v, want %v", he.Retryable(), tc.wantRetryable)
+			}
+			if he.RetryAfter != tc.wantRetryAfter {
+				t.Errorf("RetryAfter = %v, want %v", he.RetryAfter, tc.wantRetryAfter)
+			}
+			msg := err.Error()
+			for _, sub := range tc.wantSubstrings {
+				if !strings.Contains(msg, sub) {
+					t.Errorf("error %q missing %q", msg, sub)
+				}
+			}
+			for _, bad := range tc.forbidStrings {
+				if strings.Contains(msg, bad) {
+					t.Errorf("error %q unexpectedly contains %q", msg, bad)
+				}
+			}
+
+			// Verify Client.Models surfaces identical classification on /v1/models.
+			if _, merr := (gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}).Models(
+				t.Context(),
+				key,
+			); tc.wantSentinel != nil && !errors.Is(merr, tc.wantSentinel) {
+				t.Errorf("Models() errors.Is(%v) = false (err=%v)", tc.wantSentinel, merr)
+			}
+		})
+	}
+}
+
+func TestGatewayErrorPayloadResilienceAndRedaction(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		key            string
+		status         int
+		headers        map[string]string
+		body           string
+		wantSentinel   error
+		wantCode       string
+		wantRetryAfter time.Duration
+		wantSubstrings []string
+		forbidStrings  []string
+	}{
+		{
+			name:         "synthetic key matching wire token preserves 403 classification",
+			key:          "provider",
+			status:       http.StatusForbidden,
+			body:         `{"error":{"code":"provider_credential_disabled","message":"Key paused"}}`,
+			wantSentinel: gateway.ErrProviderCredentialDisabled,
+			wantCode:     "provider_credential_disabled",
+			wantSubstrings: []string{
+				"provider_credential_disabled: Key paused",
+			},
+			forbidStrings: []string{"[redacted]_credential_disabled"},
+		},
+		{
+			name:         "synthetic key matching quota token suppresses Retry-After on 429",
+			key:          "quota",
+			status:       http.StatusTooManyRequests,
+			headers:      map[string]string{"Retry-After": "30"},
+			body:         `{"error":{"code":"upstream_quota_exceeded","message":"Billing limit"}}`,
+			wantSentinel: gateway.ErrUpstreamQuotaExceeded,
+			wantCode:     "upstream_quota_exceeded",
+			wantSubstrings: []string{
+				"upstream_quota_exceeded: Billing limit",
+			},
+			forbidStrings: []string{"retry after", "[redacted]_exceeded"},
+		},
+		{
+			name:   "non-string error.type preserves code and message",
+			key:    "sk-test-key",
+			status: http.StatusForbidden,
+			body: `{"type":99,"error":{"code":"provider_credential_disabled",` +
+				`"message":"Key is paused","type":123}}`,
+			wantSentinel: gateway.ErrProviderCredentialDisabled,
+			wantCode:     "provider_credential_disabled",
+			wantSubstrings: []string{
+				"provider_credential_disabled: Key is paused",
+			},
+		},
+		{
+			name:   "object error.type and non-string message keep recognized code",
+			key:    "sk-test-key",
+			status: http.StatusForbidden,
+			body: `{"error":{"code":"upstream_provider_auth_error",` +
+				`"message":["rejected"],"type":{"kind":"policy"}}}`,
+			wantSentinel: gateway.ErrUpstreamProviderAuth,
+			wantCode:     "upstream_provider_auth_error",
+			wantSubstrings: []string{
+				"upstream_provider_auth_error",
+			},
+		},
+		{
+			name:           "padded unknown 429 code stays transient and preserves Retry-After",
+			key:            "sk-test-key",
+			status:         http.StatusTooManyRequests,
+			headers:        map[string]string{"Retry-After": "12"},
+			body:           `{"error":{"code":" upstream_quota_exceeded ","message":"Transient"}}`,
+			wantSentinel:   gateway.ErrRateLimited,
+			wantCode:       "upstream_quota_exceeded",
+			wantRetryAfter: 12 * time.Second,
+			wantSubstrings: []string{
+				"retry after 12s",
+			},
+			forbidStrings: []string{"do not auto-retry"},
+		},
+		{
+			name:     "unrecognized credential-named code redacts combined message",
+			key:      "sk-test-key",
+			status:   http.StatusForbidden,
+			body:     `{"error":{"code":"api_key","message":"fixture-secret"}}`,
+			wantCode: "api_key",
+			wantSubstrings: []string{
+				"gateway returned HTTP 403",
+				"api_key: [redacted]",
+			},
+			forbidStrings: []string{"fixture-secret"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for k, v := range tc.headers {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			_, err := (gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}).Probe(
+				t.Context(),
+				tc.key,
+				"claude-sonnet-5-5",
+				models.Messages,
+			)
+			if tc.wantSentinel != nil && !errors.Is(err, tc.wantSentinel) {
+				t.Errorf("errors.Is(%v) = false (err=%v)", tc.wantSentinel, err)
+			}
+			var he *gateway.HTTPError
+			if !errors.As(err, &he) {
+				t.Fatalf("err = %T, want *gateway.HTTPError", err)
+			}
+			if he.Code != tc.wantCode {
+				t.Errorf("Code = %q, want %q", he.Code, tc.wantCode)
+			}
+			if he.Status == http.StatusTooManyRequests && he.RetryAfter != tc.wantRetryAfter {
+				t.Errorf("RetryAfter = %v, want %v", he.RetryAfter, tc.wantRetryAfter)
+			}
+			msg := err.Error()
+			for _, sub := range tc.wantSubstrings {
+				if !strings.Contains(msg, sub) {
+					t.Errorf("error %q missing %q", msg, sub)
+				}
+			}
+			for _, bad := range tc.forbidStrings {
+				if strings.Contains(msg, bad) {
+					t.Errorf("error %q unexpectedly contains %q", msg, bad)
+				}
+			}
+		})
+	}
+}
+
+func TestClientWithNilHTTPDoesNotPanic(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-6.1-sol"}]}`))
+	}))
+	defer srv.Close()
+
+	ms, err := gateway.Client{BaseURL: srv.URL}.Models(t.Context(), "sk")
+	if err != nil {
+		t.Fatalf("Models() with nil HTTP error = %v", err)
+	}
+	if len(ms) != 1 || ms[0].Alias != "gpt-6.1-sol" {
+		t.Fatalf("Models() = %+v, want [gpt-6.1-sol]", ms)
 	}
 }

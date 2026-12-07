@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -28,6 +29,9 @@ import (
 // Timeout bounds every gateway call.
 const Timeout = 10 * time.Second
 
+// MaxRetryAfter caps transient 429 Retry-After delays parsed from gateway headers.
+const MaxRetryAfter = 300 * time.Second
+
 const maxBody = 10 << 20
 
 // ProbeMaxTokens is the probe output budget: it is the measured minimum of a reasoning model the gateway serves,
@@ -37,6 +41,24 @@ const ProbeMaxTokens = 16
 var (
 	// ErrUnauthorized is a 401: the key is unknown, revoked or expired.
 	ErrUnauthorized = errors.New("key rejected by gateway (401)")
+	// ErrProviderCredentialDisabled is a 403 when the organization's provider API key is paused.
+	ErrProviderCredentialDisabled = errors.New("provider API key is paused (403)")
+	// ErrUpstreamProviderAuth is a 403 when the upstream provider rejected the org's vendor
+	// credential.
+	ErrUpstreamProviderAuth = errors.New(
+		"organization provider credential rejected upstream; " +
+			"ask an organization administrator to test or rotate it (403)",
+	)
+	// ErrUpstreamQuotaExceeded is a terminal 429 when upstream provider quota or billing is exhausted.
+	ErrUpstreamQuotaExceeded = errors.New(
+		"upstream provider quota or billing exhausted; do not auto-retry (429)",
+	)
+	// ErrBudgetExceeded is a terminal 429 when a gateway budget limit is exceeded.
+	ErrBudgetExceeded = errors.New(
+		"gateway budget exceeded; do not auto-retry (429)",
+	)
+	// ErrRateLimited is a transient 429 rate limit from the gateway or upstream provider.
+	ErrRateLimited = errors.New("gateway returned HTTP 429")
 	// ErrNoModels means the key is valid but grants nothing.
 	ErrNoModels = errors.New("key grants no models")
 	// ErrUnexpected means a 2xx body without a `data` array.
@@ -72,7 +94,7 @@ func (e *UnreachableError) Timeout() bool {
 // requestLimit is the time one request has: the shortest of Timeout, the client's own timeout and what ctx has left.
 func requestLimit(ctx context.Context, hc *http.Client) time.Duration {
 	limit := Timeout
-	if hc.Timeout > 0 {
+	if hc != nil && hc.Timeout > 0 {
 		limit = min(limit, hc.Timeout)
 	}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -84,28 +106,62 @@ func requestLimit(ctx context.Context, hc *http.Client) time.Duration {
 
 // HTTPError retains bounded, credential-redacted gateway error details.
 type HTTPError struct {
-	Status  int
-	Message string
+	Status      int
+	Code        string
+	Message     string
+	ShouldRetry *bool
+	RetryAfter  time.Duration
+	wireCode    string
+}
+
+func (e *HTTPError) classified() error {
+	switch e.Status {
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
+	case http.StatusForbidden:
+		switch e.wireCode {
+		case "provider_credential_disabled":
+			return ErrProviderCredentialDisabled
+		case "upstream_provider_auth_error":
+			return ErrUpstreamProviderAuth
+		}
+	case http.StatusTooManyRequests:
+		if e.wireCode == "budget_exceeded" {
+			return ErrBudgetExceeded
+		}
+		if e.wireCode == "upstream_quota_exceeded" || (e.ShouldRetry != nil && !*e.ShouldRetry) {
+			return ErrUpstreamQuotaExceeded
+		}
+		return ErrRateLimited
+	}
+	return nil
+}
+
+// Retryable reports whether the failure is a transient 429 rate limit rather than terminal quota
+// exhaustion or an authentication/policy refusal.
+func (e *HTTPError) Retryable() bool {
+	return e.Status == http.StatusTooManyRequests && errors.Is(e.classified(), ErrRateLimited)
 }
 
 func (e *HTTPError) Error() string {
 	text := fmt.Sprintf("gateway returned HTTP %d", e.Status)
-	if e.Status == http.StatusUnauthorized {
-		text = ErrUnauthorized.Error()
+	switch c := e.classified(); {
+	case c != nil && !errors.Is(c, ErrRateLimited):
+		text = c.Error()
+	case e.Status == http.StatusTooManyRequests && e.RetryAfter > 0:
+		text = fmt.Sprintf("gateway returned HTTP 429 (retry after %s)", e.RetryAfter)
 	}
 	if e.Message != "" {
 		text += ": " + e.Message
 	}
+	if runes := []rune(text); len(runes) > 600 {
+		text = string(runes[:599]) + "…"
+	}
 	return text
 }
 
-// Unwrap classifies only HTTP 401 as rejected authentication.
-func (e *HTTPError) Unwrap() error {
-	if e.Status == http.StatusUnauthorized {
-		return ErrUnauthorized
-	}
-	return nil
-}
+// Unwrap classifies HTTP 401 and provider-credential 403/429 responses into package sentinels.
+func (e *HTTPError) Unwrap() error { return e.classified() }
 
 // NewHTTPClient returns the client the launcher uses unless a caller injects one.
 func NewHTTPClient() *http.Client { return &http.Client{Timeout: Timeout} }
@@ -119,15 +175,17 @@ type Client struct {
 type modelEntry struct {
 	ID string `json:"id"`
 	// OwnedBy is the OpenAI-shaped owner; the gateway fills it from the model's creator.
-	OwnedBy     string   `json:"owned_by"`
-	DisplayName string   `json:"display_name"`
-	Context     *float64 `json:"context_window_tokens"`
-	MaxInput    *float64 `json:"max_input_tokens"`
-	MaxOut      *float64 `json:"max_output_tokens"`
-	InUSD1M     *float64 `json:"input_usd_per_million_tokens"`
-	OutUSD1M    *float64 `json:"output_usd_per_million_tokens"`
-	CacheRead   *float64 `json:"cache_read_usd_per_million_tokens"`
-	CacheWrite  *float64 `json:"cache_write_usd_per_million_tokens"`
+	OwnedBy       string   `json:"owned_by"`
+	Provider      string   `json:"provider"`
+	DisplayName   string   `json:"display_name"`
+	BillingSource string   `json:"billing_source"`
+	Context       *float64 `json:"context_window_tokens"`
+	MaxInput      *float64 `json:"max_input_tokens"`
+	MaxOut        *float64 `json:"max_output_tokens"`
+	InUSD1M       *float64 `json:"input_usd_per_million_tokens"`
+	OutUSD1M      *float64 `json:"output_usd_per_million_tokens"`
+	CacheRead     *float64 `json:"cache_read_usd_per_million_tokens"`
+	CacheWrite    *float64 `json:"cache_write_usd_per_million_tokens"`
 }
 
 // Models fetches every model the gateway lists for key.
@@ -199,7 +257,7 @@ func (c Client) Probe(
 	}
 	if value, exists := envelope["error"]; exists &&
 		!bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-		return resp.StatusCode, &HTTPError{Status: resp.StatusCode, Message: errorMessage(data, key)}
+		return resp.StatusCode, newHTTPError(resp.StatusCode, resp.Header, data, key)
 	}
 	var result []json.RawMessage
 	if value := envelope[field]; len(value) == 0 || string(value) == "null" ||
@@ -231,7 +289,10 @@ func (c Client) do(
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
 	// The key must reach only the configured host, so a 3xx surfaces as an HTTPError instead of being followed.
-	hc := *c.HTTP
+	hc := http.Client{}
+	if c.HTTP != nil {
+		hc = *c.HTTP
+	}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -242,7 +303,7 @@ func (c Client) do(
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 		cancel()
-		return nil, &HTTPError{Status: resp.StatusCode, Message: errorMessage(data, key)}
+		return nil, newHTTPError(resp.StatusCode, resp.Header, data, key)
 	}
 	resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
@@ -265,46 +326,170 @@ var credentialText = regexp.MustCompile(
 		`["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|(?:bearer\s+)?[^\s,;}]+)`,
 )
 
-func errorMessage(data []byte, key string) string {
+func newHTTPError(status int, header http.Header, data []byte, key string) *HTTPError {
+	wireCode, code, msg := parseErrorPayload(data, key)
+	var shouldRetry *bool
+	var retryAfter time.Duration
+	if header != nil {
+		if raw := strings.TrimSpace(header.Get("X-Should-Retry")); raw != "" {
+			if b, err := strconv.ParseBool(raw); err == nil {
+				shouldRetry = &b
+			}
+		}
+		if status == http.StatusTooManyRequests &&
+			wireCode != "upstream_quota_exceeded" &&
+			wireCode != "budget_exceeded" &&
+			(shouldRetry == nil || *shouldRetry) {
+			retryAfter = parseRetryAfter(header, time.Now())
+		}
+	}
+	return &HTTPError{
+		Status:      status,
+		Code:        code,
+		Message:     msg,
+		ShouldRetry: shouldRetry,
+		RetryAfter:  retryAfter,
+		wireCode:    wireCode,
+	}
+}
+
+func parseRetryAfter(header http.Header, now time.Time) time.Duration {
+	raw := strings.TrimSpace(header.Get("Retry-After"))
+	if raw == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		if secs >= int64(MaxRetryAfter/time.Second) {
+			return MaxRetryAfter
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if dateHdr := strings.TrimSpace(header.Get("Date")); dateHdr != "" {
+		if serverNow, err := http.ParseTime(dateHdr); err == nil {
+			now = serverNow
+		}
+	}
+	when, err := http.ParseTime(raw)
+	if err != nil {
+		return 0
+	}
+	delay := when.Sub(now)
+	if delay <= 0 {
+		return 0
+	}
+	if delay >= MaxRetryAfter {
+		return MaxRetryAfter
+	}
+	return ((delay + time.Second - 1) / time.Second) * time.Second
+}
+
+func sanitizeErrorText(text, key string) string {
+	// CSI and control/bidi characters go before redaction: one inside a credential would otherwise
+	// split it or hide its tail.
+	text = strings.TrimSpace(redact.Display(text))
+	if key != "" {
+		text = strings.ReplaceAll(text, key, "[redacted]")
+	}
+	text = redact.JWS(text, func(string) string { return "[redacted]" })
+	return credentialText.ReplaceAllStringFunc(text, func(m string) string {
+		sub := credentialText.FindStringSubmatch(m)
+		return sub[1] + sub[2] + "[redacted]"
+	})
+}
+
+func isRecognizedWireCode(code string) bool {
+	switch code {
+	case "provider_credential_disabled",
+		"upstream_provider_auth_error",
+		"upstream_quota_exceeded",
+		"budget_exceeded",
+		"web_search_not_supported_with_provider_credential":
+		return true
+	default:
+		return false
+	}
+}
+
+func decodeJSONString(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func parseErrorPayload(data []byte, key string) (wireCode, code, message string) {
 	var body struct {
-		Message string          `json:"message"`
+		Message json.RawMessage `json:"message"`
 		Code    json.RawMessage `json:"code"`
 		Error   json.RawMessage `json:"error"`
 	}
 	if json.Unmarshal(data, &body) != nil {
-		return ""
+		return "", "", ""
 	}
+	rawMsg, _ := decodeJSONString(body.Message)
+	rawCode, _ := decodeJSONString(body.Code)
 	if len(body.Error) != 0 && !bytes.Equal(bytes.TrimSpace(body.Error), []byte("null")) {
-		var message string
+		var str string
 		var nested struct {
-			Message string          `json:"message"`
+			Message json.RawMessage `json:"message"`
 			Code    json.RawMessage `json:"code"`
 		}
-		if json.Unmarshal(body.Error, &message) == nil {
-			body.Message = message
+		if json.Unmarshal(body.Error, &str) == nil {
+			rawMsg = str
 		} else if json.Unmarshal(body.Error, &nested) == nil {
-			body.Message, body.Code = nested.Message, nested.Code
+			rawMsg, _ = decodeJSONString(nested.Message)
+			if c, ok := decodeJSONString(nested.Code); ok {
+				rawCode = c
+			}
 		}
 	}
-	text := body.Message
-	var code string
-	if json.Unmarshal(body.Code, &code) == nil && code != "" {
-		text = code + ": " + text
+	// Match recognized wire codes on the raw token before display redaction so keys like
+	// "provider" cannot corrupt classification or treat fixed codes as credential field names.
+	if isRecognizedWireCode(rawCode) {
+		wireCode = rawCode
+		code = rawCode
+		msg := sanitizeErrorText(rawMsg, key)
+		if msg != "" {
+			message = code + ": " + msg
+		} else {
+			message = code
+		}
+	} else {
+		code = sanitizeErrorText(rawCode, key)
+		cleanCode := redact.Display(rawCode)
+		cleanMsg := redact.Display(rawMsg)
+		switch {
+		case cleanCode != "" && cleanMsg != "":
+			message = sanitizeErrorText(cleanCode+": "+cleanMsg, key)
+		case cleanCode != "":
+			message = sanitizeErrorText(cleanCode, key)
+		default:
+			message = sanitizeErrorText(cleanMsg, key)
+		}
 	}
-	// Control characters go before redaction: one inside a credential would otherwise hide its tail.
-	text = label(text)
-	if key != "" {
-		text = strings.ReplaceAll(text, key, "[redacted]")
-	}
-	text = credentialText.ReplaceAllStringFunc(text, func(m string) string {
-		sub := credentialText.FindStringSubmatch(m)
-		return sub[1] + sub[2] + "[redacted]"
-	})
-	runes := []rune(text)
+	runes := []rune(message)
 	if len(runes) > 512 {
-		text = string(runes[:512]) + "…"
+		message = string(runes[:512]) + "…"
 	}
-	return text
+	return wireCode, code, message
+}
+
+func parseBillingSource(raw string) models.BillingSource {
+	clean := strings.TrimSpace(label(raw))
+	if clean == "" || strings.EqualFold(clean, string(models.BillingSourceAiven)) {
+		return models.BillingSourceAiven
+	}
+	if strings.EqualFold(clean, string(models.BillingSourceProvider)) {
+		return models.BillingSourceProvider
+	}
+	return models.BillingSource(strings.ToLower(clean))
 }
 
 func decode(r io.Reader) ([]models.Model, error) {
@@ -323,9 +508,16 @@ func decode(r io.Reader) ([]models.Model, error) {
 	out := make([]models.Model, 0, len(*body.Data))
 	for _, e := range *body.Data {
 		out = append(out, models.Model{
-			Alias: e.ID, Owner: label(e.OwnedBy), Name: label(e.DisplayName),
-			InUSD1M: price(e.InUSD1M), OutUSD1M: price(e.OutUSD1M), MaxOutput: floor(e.MaxOut),
-			CacheReadUSD1M: price(e.CacheRead), CacheWriteUSD1M: price(e.CacheWrite),
+			Alias:           e.ID,
+			Owner:           label(e.OwnedBy),
+			Name:            label(e.DisplayName),
+			Provider:        label(e.Provider),
+			BillingSource:   parseBillingSource(e.BillingSource),
+			InUSD1M:         price(e.InUSD1M),
+			OutUSD1M:        price(e.OutUSD1M),
+			CacheReadUSD1M:  price(e.CacheRead),
+			CacheWriteUSD1M: price(e.CacheWrite),
+			MaxOutput:       floor(e.MaxOut),
 			// A listing may carry only `max_input_tokens`.
 			Context: cmp.Or(floor(e.Context), floor(e.MaxInput)),
 		})

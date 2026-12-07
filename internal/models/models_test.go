@@ -245,3 +245,324 @@ func TestOpenWeightCatalogSlugVariants(t *testing.T) {
 		}
 	})
 }
+
+func TestBillingSourceAndPriceFormatting(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		model      models.Model
+		wantSource models.BillingSource
+		wantLabel  string
+		wantPriced bool
+	}{
+		{
+			name:       "legacy omitted billing source and nil prices is unpriced not free",
+			model:      models.Model{Alias: "glm", Owner: "zai"},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "",
+			wantPriced: false,
+		},
+		{
+			name: "aiven-model router with zero prices is unlabelled not Free",
+			model: models.Model{
+				Alias:    models.Router,
+				Owner:    "Aiven",
+				InUSD1M:  new(0.0),
+				OutUSD1M: new(0.0),
+			},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "",
+			wantPriced: false,
+		},
+		{
+			name: "explicit aiven billing source with zero prices is unlabelled not Free",
+			model: models.Model{
+				Alias:         "zero-list-price",
+				Owner:         "Aiven",
+				BillingSource: models.BillingSourceAiven,
+				InUSD1M:       new(0.0),
+				OutUSD1M:      new(0.0),
+			},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "",
+			wantPriced: false,
+		},
+		{
+			name: "unknown billing source with zero prices is unlabelled not Free",
+			model: models.Model{
+				Alias:         "future-source-zero",
+				Owner:         "Aiven",
+				BillingSource: models.BillingSource("customer"),
+				InUSD1M:       new(0.0),
+				OutUSD1M:      new(0.0),
+			},
+			wantSource: models.BillingSource("customer"),
+			wantLabel:  "",
+			wantPriced: false,
+		},
+		{
+			name: "unknown billing source with positive prices omits Aiven label and cost",
+			model: models.Model{
+				Alias:         "future-source-priced",
+				Owner:         "OpenAI",
+				BillingSource: models.BillingSource("marketplace"),
+				InUSD1M:       new(2.0),
+				OutUSD1M:      new(8.0),
+			},
+			wantSource: models.BillingSource("marketplace"),
+			wantLabel:  "",
+			wantPriced: false,
+		},
+		{
+			name: "aiven billing source with partial nil price never formats Free",
+			model: models.Model{
+				Alias:         "partial",
+				Owner:         "Aiven",
+				BillingSource: models.BillingSourceAiven,
+				InUSD1M:       new(0.0),
+			},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "$0 / M in",
+			wantPriced: false,
+		},
+		{
+			name: "aiven billing source with nonzero prices formats per million",
+			model: models.Model{
+				Alias:         "claude-sonnet-5-5",
+				Owner:         "anthropic",
+				BillingSource: models.BillingSourceAiven,
+				InUSD1M:       new(3.0),
+				OutUSD1M:      new(15.0),
+			},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "$3 / M in · $15 / M out",
+			wantPriced: true,
+		},
+		{
+			name: "legacy omitted billing source with decimal prices formats cleanly",
+			model: models.Model{
+				Alias:    "gpt-sol",
+				Owner:    "OpenAI",
+				InUSD1M:  new(1.25),
+				OutUSD1M: new(10.0),
+			},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "$1.25 / M in · $10 / M out",
+			wantPriced: true,
+		},
+		{
+			name: "provider billed anthropic with null prices",
+			model: models.Model{
+				Alias:         "claude-sonnet-5-5",
+				Owner:         "anthropic",
+				BillingSource: models.BillingSourceProvider,
+			},
+			wantSource: models.BillingSourceProvider,
+			wantLabel:  "Billed by Anthropic",
+			wantPriced: false,
+		},
+		{
+			name: "provider billed anthropic with zero prices never renders Free",
+			model: models.Model{
+				Alias:         "claude-opus-5-5",
+				Owner:         "anthropic",
+				BillingSource: models.BillingSourceProvider,
+				InUSD1M:       new(0.0),
+				OutUSD1M:      new(0.0),
+			},
+			wantSource: models.BillingSourceProvider,
+			wantLabel:  "Billed by Anthropic",
+			wantPriced: false,
+		},
+		{
+			name: "provider billed openai with null prices",
+			model: models.Model{
+				Alias:         "gpt-6.1-sol",
+				Owner:         "OpenAI",
+				BillingSource: models.BillingSourceProvider,
+			},
+			wantSource: models.BillingSourceProvider,
+			wantLabel:  "Billed by OpenAI",
+			wantPriced: false,
+		},
+		{
+			name: "provider billed openai with zero prices never renders Free",
+			model: models.Model{
+				Alias:         "gpt-6.1-sol",
+				Owner:         "openai",
+				BillingSource: models.BillingSourceProvider,
+				InUSD1M:       new(0.0),
+				OutUSD1M:      new(0.0),
+			},
+			wantSource: models.BillingSourceProvider,
+			wantLabel:  "Billed by OpenAI",
+			wantPriced: false,
+		},
+		{
+			name: "provider billed reviewed claude under placeholder openai owner derives Anthropic",
+			model: models.Model{
+				Alias:         "claude-sonnet-5-5",
+				Owner:         "openai",
+				BillingSource: models.BillingSourceProvider,
+			},
+			wantSource: models.BillingSourceProvider,
+			wantLabel:  "Billed by Anthropic",
+			wantPriced: false,
+		},
+		{
+			name: "provider billed unreviewed prefix under placeholder openai owner does not guess",
+			model: models.Model{
+				Alias:         "claude-next",
+				Owner:         "openai",
+				BillingSource: models.BillingSourceProvider,
+			},
+			wantSource: models.BillingSourceProvider,
+			wantLabel:  "Billed by provider",
+			wantPriced: false,
+		},
+		{
+			name: "aiven billed asymmetric zero input and positive output keeps $0 / M in",
+			model: models.Model{
+				Alias:    "free-in",
+				Owner:    "Aiven",
+				InUSD1M:  new(0.0),
+				OutUSD1M: new(2.5),
+			},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "$0 / M in · $2.5 / M out",
+			wantPriced: true,
+		},
+		{
+			name: "aiven billed only zero output keeps $0 / M out",
+			model: models.Model{
+				Alias:    "free-out-only",
+				Owner:    "Aiven",
+				OutUSD1M: new(0.0),
+			},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "$0 / M out",
+			wantPriced: false,
+		},
+		{
+			name: "provider billed explicit provider field overrides owner",
+			model: models.Model{
+				Alias:         "custom-model",
+				Owner:         "Aiven",
+				Provider:      "openai",
+				BillingSource: models.BillingSourceProvider,
+				InUSD1M:       new(5.0),
+				OutUSD1M:      new(15.0),
+			},
+			wantSource: models.BillingSourceProvider,
+			wantLabel:  "Billed by OpenAI",
+			wantPriced: false,
+		},
+		{
+			name:       "provider billed unknown vendor falls back safely",
+			model:      models.Model{Alias: "custom-model", BillingSource: models.BillingSourceProvider},
+			wantSource: models.BillingSourceProvider,
+			wantLabel:  "Billed by provider",
+			wantPriced: false,
+		},
+		{
+			name: "non-finite or negative prices are ignored",
+			model: models.Model{
+				Alias:    "broken",
+				Owner:    "Aiven",
+				InUSD1M:  new(math.NaN()),
+				OutUSD1M: new(-1.0),
+			},
+			wantSource: models.BillingSourceAiven,
+			wantLabel:  "",
+			wantPriced: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tc.model.EffectiveBillingSource(); got != tc.wantSource {
+				t.Errorf("EffectiveBillingSource() = %q, want %q", got, tc.wantSource)
+			}
+			if got := tc.model.BillingLabel(); got != tc.wantLabel {
+				t.Errorf("BillingLabel() = %q, want %q", got, tc.wantLabel)
+			}
+			if got := tc.model.Priced(); got != tc.wantPriced {
+				t.Errorf("Priced() = %v, want %v", got, tc.wantPriced)
+			}
+		})
+	}
+}
+
+// Provider billing changes only how a model is labelled: with null Aiven prices it must not move a default, and a
+// provider-billed embedding or reranker must not become one.
+func TestProviderBillingLeavesDefaultsAndNonChatSkippingAlone(t *testing.T) {
+	t.Parallel()
+
+	tables := [][]string{
+		{
+			"qwen3-embedding-8b",
+			"qwen3-reranker-8b",
+			"claude-sonnet-5-5",
+			"gpt-6.2-sol",
+			"glm-5.4",
+			"deepseek-v4.1",
+		},
+		{"qwen3-embedding-8b", "qwen3-reranker-8b", "glm-5.4", "deepseek-v4.1"},
+		{"text-embedding-3-large", "gpt-6.2-sol", "kimi-k3"},
+		{"qwen3-reranker-8b", "custom-open-chat"},
+		{"clef", "qwen3-embedding-8b", "qwen3-reranker-8b", "zeta-open-flash"},
+	}
+	selectors := map[string]func([]models.Model) string{
+		"FirstAlias":        models.FirstAlias,
+		"SonnetOrFirst":     models.SonnetOrFirst,
+		"CodexOrFirst":      models.CodexOrFirst,
+		"OpenWeightOrFirst": models.OpenWeightOrFirst,
+	}
+	for _, aliases := range tables {
+		for parity := range 2 {
+			checkProviderBilling(t, aliases, parity, selectors)
+		}
+	}
+}
+
+// checkProviderBilling bills every other model of aliases, starting at parity, by the provider with null prices, and
+// gives the rest Aiven prices.
+func checkProviderBilling(
+	t *testing.T,
+	aliases []string,
+	parity int,
+	selectors map[string]func([]models.Model) string,
+) {
+	t.Helper()
+	price := 1.5
+	plain := modelList(aliases...)
+	billed := make([]models.Model, len(plain))
+	for i, m := range plain {
+		if i%2 == parity {
+			m.BillingSource, m.Provider = models.BillingSourceProvider, "anthropic"
+		} else {
+			m.InUSD1M, m.OutUSD1M = &price, &price
+		}
+		billed[i] = m
+	}
+	for name, pick := range selectors {
+		want, got := pick(plain), pick(billed)
+		if got != want {
+			t.Errorf("%v: %s = %q with provider billing, %q without", aliases, name, got, want)
+		}
+		if (models.Model{Alias: got}).IsNonChat() {
+			t.Errorf("%v: %s chose non-chat %q", aliases, name, got)
+		}
+	}
+	for _, m := range billed {
+		if m.EffectiveBillingSource() != models.BillingSourceProvider {
+			continue
+		}
+		if m.Priced() || m.BillingLabel() != "Billed by Anthropic" {
+			t.Errorf("%s: Priced %v, label %q", m.Alias, m.Priced(), m.BillingLabel())
+		}
+	}
+}

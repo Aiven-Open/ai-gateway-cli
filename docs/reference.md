@@ -158,14 +158,23 @@ Next, `setup` prints one dimmed usage notice and probes each distinct
 uncached `(protocol, model)` concurrently (Chat Completions, Messages or
 Responses, 16 output tokens each) with a live spinner on styled terminals and
 deterministic sorted status rows with elapsed latency. Completed probe
-results are memoized across `Back` navigation so stepping back and forward
-never re-sends already-verified probes. These basic checks may incur usage. A check that failed is sent again after
-`Back`. Each check has 10 seconds and all checks of one round share 60;
-none is retried.
-They do not show that a tool's own requests, or the models its other slots
-and pins name, are accepted. A refusal fails only the tools depending on
-that model; authentication failure cancels remaining checks and prevents
-saving any key or configuration.
+results and terminal quota or budget exhaustion (`429` with
+`upstream_quota_exceeded`, `budget_exceeded` or `X-Should-Retry: false`) are
+memoized across `Back` navigation so stepping back and forward never
+re-sends verified probes or terminal quota/budget failures. These basic
+checks may incur usage. Transient failures (such as `5xx` or retryable `429`
+responses) are sent again after `Back`. Each check has 10 seconds and all
+checks of one round share 60; none is retried. They do not show that a
+tool's own requests, or the models its other slots and pins name, are
+accepted. A request refusal (`4xx`/`5xx`), `403` provider-credential refusal
+(`provider_credential_disabled`, `upstream_provider_auth_error`,
+`web_search_not_supported_with_provider_credential`), or `429`
+quota/budget/rate-limit failure (`upstream_quota_exceeded`,
+`budget_exceeded`, `X-Should-Retry: false`, or transient `429` with
+`Retry-After` capped at 300 seconds) fails only the tools depending on that
+model and never prompts for re-login or key replacement. Only HTTP `401`
+authentication failure cancels remaining checks and prevents saving any key
+or configuration.
 
 Finally, `setup` closes the vertical rail (`└`) and shows, for each tool, the
 default model, the other models Claude Code's `/model` will list, the default
@@ -280,7 +289,15 @@ valid. Missing or invalid cache rates are written as zero in an included
 key, checks model listing and saves the key. It does not use an environment
 key, test inference or configure a harness. `models` displays the gateway on
 stderr before its request. `models` and `login` after saving list the
-granted models grouped by publisher. Each entry leads with a readable name
+granted models grouped by publisher, omitting prices and billing labels.
+When `/v1/models` includes `billing_source: "provider"`, `setup` prints a
+rail note summarising each `Billed by <Provider>` label after fetching the
+catalogue, and both `Custom model…` and Claude Code's `Choose models`
+append each model's billing label (`Billed by <Provider>`, or Aiven
+per-million token prices when a positive rate is present) in inline and
+plain modes. Entries with all-zero prices (such as `aiven-model`) or an
+unrecognized `billing_source` render no billing label and are never labelled
+`Free`. Each entry leads with a readable name
 when one is known, followed by the exact id that harness flags take. The
 group is the catalogue's `owned_by` when it states one, then a reviewed
 table of exact gateway ids (`internal/models/groups.go`); a model with
@@ -512,7 +529,9 @@ Setup writes `provider.aiven`, which both OpenCode v1 and v2 read, and removes
 ### Pi and OMP
 
 Pi setup updates `~/.pi/agent/models.json`, plus `~/.pi/agent/settings.json`
-when Aiven becomes the native default.
+when Aiven becomes the native default. Provider-billed models omit Aiven
+`cost` fields in `models.json`, even when the gateway sends numeric `0`
+prices.
 
 OMP updates the first native-consumed YAML file: `.yml` wins when it exists
 (`~/.omp/agent/models.yml`, and `modelRoles.default` in
