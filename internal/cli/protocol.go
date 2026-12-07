@@ -343,7 +343,7 @@ func checkProtocols(
 	}
 
 	for _, check := range checks {
-		printProtocolResult(run.p.ui, check)
+		printProtocolResult(run.p.ui, run.p.cmd, check)
 	}
 	run.checks = checks
 
@@ -360,7 +360,8 @@ func checkProtocols(
 			if (authFailed.Load() || slices.Contains(plan.deps[t.out.tool], check.key)) &&
 				check.err != nil {
 				t.out.status = statusFailed
-				t.out.reason = check.key.protocol.Label() + " basic check failed: " + check.err.Error()
+				t.out.reason = check.key.protocol.Label() + " basic check failed: " +
+					gatewayErrorText(run.p.cmd, check.err)
 				break
 			}
 		}
@@ -383,7 +384,7 @@ func cacheableProbeResult(err error) bool {
 	return errors.As(err, &he) && he.Status == http.StatusTooManyRequests && !he.Retryable()
 }
 
-func printProtocolResult(u ui, check protocolCheck) {
+func printProtocolResult(u ui, cmd string, check protocolCheck) {
 	ms := max(0, check.duration.Milliseconds())
 	if u.color {
 		statusText := fmt.Sprintf("HTTP %d (%dms)", check.status, ms)
@@ -399,7 +400,7 @@ func printProtocolResult(u ui, check protocolCheck) {
 			statusText,
 		)
 		if check.err != nil {
-			u.railFail(line + "; " + check.err.Error())
+			u.railFail(line + "; " + gatewayErrorText(cmd, check.err))
 		} else {
 			u.railOK(line)
 		}
@@ -416,7 +417,7 @@ func printProtocolResult(u ui, check protocolCheck) {
 		text = check.key.protocol.Label() + " with " + check.key.model + ": no HTTP response"
 	}
 	if check.err != nil {
-		u.status(2, red, "FAILED", text+"; "+check.err.Error())
+		u.status(2, red, "FAILED", text+"; "+gatewayErrorText(cmd, check.err))
 	} else {
 		u.status(2, green, "OK", text+"; basic check passed")
 	}

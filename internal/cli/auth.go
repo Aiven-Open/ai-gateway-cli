@@ -121,12 +121,42 @@ func readKey(deps Deps, prompt string) (string, error) {
 	return key, nil
 }
 
+// resumeCredentialHint returns a runnable resume command using any known org, credential or
+// provider selectors and angle-bracket placeholders for unknown ones.
+func resumeCredentialHint(cmd, org, credentialID, provider string) string {
+	orgArg := "<organization-id>"
+	if org != "" {
+		orgArg = org
+	}
+	selector := "--provider <provider>"
+	switch {
+	case credentialID != "":
+		selector = "--credential-id " + credentialID
+	case provider != "":
+		selector = "--provider " + provider
+	}
+	return ". Resume it in Aiven Console or run: " + cmd +
+		" provider-credentials resume --org " + orgArg + " " + selector
+}
+
+func gatewayErrorText(cmd string, err error) string {
+	return gatewayErrorTextFor(cmd, "", err)
+}
+
+func gatewayErrorTextFor(cmd, org string, err error) string {
+	msg := err.Error()
+	if errors.Is(err, gateway.ErrProviderCredentialDisabled) {
+		return strings.TrimSuffix(msg, ".") + resumeCredentialHint(cmd, org, "", "")
+	}
+	return msg
+}
+
 func failGateway(deps Deps, err error) int {
 	if errors.Is(err, gateway.ErrUnauthorized) || errors.Is(err, gateway.ErrNoModels) {
 		// A gateway message may end its own sentence.
 		return fail(deps, strings.TrimSuffix(err.Error(), ".")+". "+consoleHint+deps.command()+" login")
 	}
-	return fail(deps, err.Error())
+	return fail(deps, gatewayErrorText(deps.command(), err))
 }
 
 func fail(deps Deps, msg string) int {

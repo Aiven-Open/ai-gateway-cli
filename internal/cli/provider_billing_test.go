@@ -80,7 +80,7 @@ func TestSetup403And429DoNotPromptForReloginWhile401Does(t *testing.T) {
 			},
 		},
 		{
-			name:   "403 provider_credential_disabled on models never prompts for key",
+			name:   "403 provider_credential_disabled on models surfaces resume hint without relogin",
 			status: http.StatusForbidden,
 			body: `{"error":{"code":"provider_credential_disabled",` +
 				`"message":"Provider API key for Anthropic is paused. Resume it in Aiven Console to send requests.",` +
@@ -89,6 +89,8 @@ func TestSetup403And429DoNotPromptForReloginWhile401Does(t *testing.T) {
 			wantSubstrings: []string{
 				"the organization's provider API key is paused",
 				"provider API key is paused (403)",
+				"Resume it in Aiven Console or run: aiven-ai-gateway provider-credentials resume " +
+					"--org <organization-id> --provider <provider>",
 				"provider_credential_disabled: Provider API key for Anthropic is paused.",
 			},
 			forbidStrings: []string{
@@ -96,10 +98,11 @@ func TestSetup403And429DoNotPromptForReloginWhile401Does(t *testing.T) {
 				"aiven-ai-gateway login",
 				"Paste your",
 				"[redacted]",
+				"`avn-aig",
 			},
 		},
 		{
-			name:      "403 provider_credential_disabled on probe never prompts for key",
+			name:      "403 provider_credential_disabled on probe surfaces resume hint without relogin",
 			status:    http.StatusForbidden,
 			probeOnly: true,
 			body: `{"error":{"code":"provider_credential_disabled",` +
@@ -108,6 +111,8 @@ func TestSetup403And429DoNotPromptForReloginWhile401Does(t *testing.T) {
 			wantRelogin: false,
 			wantSubstrings: []string{
 				"provider API key is paused (403)",
+				"Resume it in Aiven Console or run: aiven-ai-gateway provider-credentials resume " +
+					"--org <organization-id> --provider <provider>",
 				"provider_credential_disabled: Provider API key for Anthropic is paused.",
 			},
 			forbidStrings: []string{
@@ -116,6 +121,7 @@ func TestSetup403And429DoNotPromptForReloginWhile401Does(t *testing.T) {
 				"Paste your",
 				"not attempted after authentication failure",
 				"[redacted]",
+				"`avn-aig",
 			},
 		},
 		{
@@ -374,9 +380,11 @@ func TestModelsAndLogin403And429DoNotSuggestRelogin(t *testing.T) {
 				`"message":"Provider API key for OpenAI is paused. Resume it in Aiven Console to send requests."}}`,
 			wantSubstrings: []string{
 				"the organization's provider API key is paused",
+				"Resume it in Aiven Console or run: aiven-ai-gateway provider-credentials resume " +
+					"--org <organization-id> --provider <provider>",
 				"provider_credential_disabled: Provider API key for OpenAI is paused.",
 			},
-			forbidStrings: []string{"aiven-ai-gateway login", "[redacted]"},
+			forbidStrings: []string{"aiven-ai-gateway login", "[redacted]", "`avn-aig"},
 		},
 		{
 			name:    "429 budget_exceeded",

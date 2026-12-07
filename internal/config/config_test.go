@@ -150,3 +150,44 @@ func TestValidUUIDAndOrganizationID(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIOriginDefaultsToAivenAPI(t *testing.T) {
+	got, err := config.APIOrigin([]string{"AIVEN_AI_GATEWAY_BASE_URL=https://gw.example"})
+	if err != nil || got != "https://api.aiven.io" {
+		t.Fatalf("APIOrigin = %q, %v; want https://api.aiven.io", got, err)
+	}
+}
+
+func TestAPIOriginFollowsAivenWebURL(t *testing.T) {
+	got, err := config.APIOrigin([]string{"AIVEN_WEB_URL=HTTPS://API.Example:443/"})
+	if err != nil || got != "https://api.example" {
+		t.Fatalf("APIOrigin = %q, %v; want https://api.example", got, err)
+	}
+}
+
+// The API origin is checked as the gateway's is, and only when asked for, so Load ignores it.
+func TestInvalidAPIOriginIsRejectedOnlyByAPIOrigin(t *testing.T) {
+	for _, raw := range []string{
+		"http://127.0.0.1:8000", "https://user:s3cret@api.example", "https://api.example/v1",
+	} {
+		environ := []string{"AIVEN_WEB_URL=" + raw}
+		if _, err := config.Load(environ); err != nil {
+			t.Errorf("Load with AIVEN_WEB_URL=%q: %v", raw, err)
+		}
+		_, err := config.APIOrigin(environ)
+		if err == nil || !strings.Contains(err.Error(), "AIVEN_WEB_URL") ||
+			strings.Contains(err.Error(), raw) {
+			t.Errorf("APIOrigin(%q) err = %v, want an AIVEN_WEB_URL error without the value", raw, err)
+		}
+	}
+}
+
+func TestLookupTakesTheLastValue(t *testing.T) {
+	environ := []string{"AIVEN_TOKEN=first", "OTHER=x", "AIVEN_TOKEN=second"}
+	if got := config.Lookup(environ, config.TokenVar); got != "second" {
+		t.Errorf("Lookup = %q, want second", got)
+	}
+	if got := config.Lookup(environ, "MISSING"); got != "" {
+		t.Errorf("Lookup(MISSING) = %q, want empty", got)
+	}
+}

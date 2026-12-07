@@ -21,6 +21,8 @@ import (
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
+
+	"github.com/aiven-open/ai-gateway-cli/internal/config"
 )
 
 // ptyPair is a pseudo-terminal whose program side the real terminal code uses; the test types on the other side
@@ -486,11 +488,10 @@ func TestPTYCtrlCDuringSecretInputRestoresTheTerminalAndExits130(t *testing.T) {
 	before := *termios(t, p.ptmx)
 	cmd := startPTYChild(t, p, "TestPTYCtrlCDuringSecretInputRestoresTheTerminalAndExits130", true)
 	p.waitFor(t, "Key: ")
-	// Ctrl-C is a signal only once the line discipline has it on again for the read.
-	for deadline := time.Now().Add(5 * time.Second); termios(t, p.tty).Lflag&unix.ISIG == 0; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the read never enabled signals")
-		}
+	// silence(fd) enables ISIG and clears ECHO before writing the prompt, so the prompt arriving
+	// on the PTY proves the line discipline is already configured for Ctrl-C.
+	if termios(t, p.tty).Lflag&unix.ISIG == 0 {
+		t.Fatal("the read did not enable signals before writing the prompt")
 	}
 	if termios(t, p.tty).Lflag&unix.ECHO != 0 {
 		t.Error("echo on during secret input")
@@ -600,6 +601,45 @@ func TestPTYSignalDuringInlineSelectRestoresTheTerminalAndExits130(t *testing.T)
 			}
 			if strings.Contains(p.output(), "answered") {
 				t.Errorf("an interrupted list returned an answer: %q", p.output())
+			}
+		})
+	}
+}
+
+func TestPTYProviderCredentialsRefusesStdinFlagsBeforeReadingOrEchoing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "secret-stdin on terminal",
+			args: []string{"provider-credentials", "set", "openai", "--org", "org1", "--secret-stdin"},
+			want: "--secret-stdin reads from piped or redirected stdin, not a terminal",
+		},
+		{
+			name: "token-stdin on terminal",
+			args: []string{"provider-credentials", "list", "--org", "org1", "--token-stdin"},
+			want: "--token-stdin reads from piped or redirected stdin, not a terminal",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := openPTY(t)
+			var out, errb strings.Builder
+			deps := Deps{
+				Stdin:    p.tty,
+				Stdout:   &out,
+				Stderr:   &errb,
+				Prompter: TerminalPrompter(p.tty, &errb),
+				Term:     DetectTerminal(p.tty, p.tty, p.tty),
+			}
+			environ := []string{"AIVEN_WEB_URL=https://127.0.0.1:1", "AIVEN_TOKEN=token-abc"}
+			handled, code := Informational(tc.args, environ, deps)
+			if !handled {
+				code = Run(t.Context(), tc.args, config.Env{Environ: environ}, deps)
+			}
+			if code != 1 || out.Len() != 0 || !strings.Contains(errb.String(), tc.want) {
+				t.Fatalf("handled=%v code=%d out=%q err=%q", handled, code, out.String(), errb.String())
 			}
 		})
 	}

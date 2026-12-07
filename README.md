@@ -78,6 +78,7 @@ motion. Non-UTF-8 locales (`LC_ALL=C`/`POSIX`) fall back to ASCII markers.
 | `login` | Check that an explicitly supplied key can list models, save it (`0600`), and list granted models. Sends no inference request and configures no harness. |
 | `logout` | Remove the saved key file for the selected gateway, leaving other gateways' key files and harness configurations intact. Does not revoke the server key or unset environment variables. |
 | `models` | List granted models on stdout grouped by publisher, with the exact model IDs that harness flags take (`avn-aig models > models.txt`). |
+| `provider-credentials list\|set\|pause\|resume\|delete\|test --org <id>` | For organization admins: list, store, rotate, pause, resume, test and delete the organization's own Anthropic and OpenAI API keys through the Aiven API. Authenticates with `AIVEN_TOKEN` or `--token-stdin`; reads a vendor key only from `--secret-stdin` or a hidden prompt. |
 | `help`, `-h`, `--help` | Print usage to stdout and exit zero without reading credentials or configuration; bare `avn-aig` does the same. |
 | `version`, `--version` | Print the build's version, commit and date without reading credentials or configuration. |
 
@@ -87,6 +88,34 @@ interactive diff prompts (`--yes` never changes a tool's native default):
 
 ```sh
 avn-aig setup pi --key-stdin --yes < /path/to/gateway-key
+```
+
+An organization admin can store, rotate, pause and resume the
+organization's own vendor key. The Aiven API verifies the key before
+saving it (pass `--test-first` for an explicit pre-check). Load
+`AIVEN_TOKEN` without putting it in shell history, then unset it when
+finished (`--token-stdin` works for subcommands that do not read a vendor
+key from stdin, such as `list`, `pause`, `resume`, `delete --yes` and
+`test --stored`; `set` and candidate `test` require `AIVEN_TOKEN` because
+stdin is reserved for the vendor key prompt or `--secret-stdin`):
+
+```sh
+read -rs AIVEN_TOKEN && export AIVEN_TOKEN && printf '\n'
+avn-aig provider-credentials set anthropic --org org1a2b3c4d5e6 \
+  --secret-stdin < /path/to/anthropic-key &&
+avn-aig provider-credentials list --org org1a2b3c4d5e6 &&
+avn-aig provider-credentials pause --org org1a2b3c4d5e6 --provider anthropic &&
+avn-aig provider-credentials resume --org org1a2b3c4d5e6 --provider anthropic
+unset AIVEN_TOKEN
+```
+
+To verify a stored key, set `CREDENTIAL_ID` to its ID from `list` (such as
+`aigc01ab23cd45e`) and run the stored test (optionally piping the token with
+`--token-stdin`):
+
+```sh
+avn-aig provider-credentials test anthropic --org org1a2b3c4d5e6 \
+  --stored --credential-id "$CREDENTIAL_ID" --token-stdin < /path/to/aiven-token
 ```
 
 Full behavioural details (protocol routing, credential consent, diff
@@ -158,7 +187,10 @@ Models with all-zero prices (such as `aiven-model`) or unrecognized
 `billing_source` values show no billing label, and `avn-aig models` output
 leaves out billing labels and prices. Authentication failures (HTTP `401`)
 prompt to replace your gateway key; `403` provider-credential refusals
-(`provider_credential_disabled`, `upstream_provider_auth_error`,
+(`provider_credential_disabled`, which directs you to resume the key in
+Aiven Console or with
+`avn-aig provider-credentials resume --org <organization-id> --provider <provider>`,
+`upstream_provider_auth_error`, and
 `web_search_not_supported_with_provider_credential`) and `429` quota,
 budget (`budget_exceeded`) or rate-limit responses do not prompt for key
 replacement and report the gateway message (including terminal quota or
@@ -181,6 +213,8 @@ one configuration change is approved.
 | --- | --- |
 | `AIVEN_AI_GATEWAY_BASE_URL` | HTTPS gateway origin, optionally with a port. Defaults to `https://ai.aiven.io`. Custom origins use their own key files. The server certificate must be trusted, and redirects are refused. HTTP, including loopback, is rejected because it exposes bearer credentials. |
 | `AIVEN_AI_GATEWAY_KEY` | Key offered by interactive `setup` when there is no `--key-stdin` or usable saved key. `setup` shows a mask and requires explicit confirmation for the selected gateway before sending it. `launch` uses the saved key for a compatible manual provider that reads this variable. |
+| `AIVEN_TOKEN` | Aiven API token that `provider-credentials` sends, unless `--token-stdin` supplies one. No other command reads it, and `launch` strips it from child harness environments. |
+| `AIVEN_WEB_URL` | HTTPS Aiven API origin for `provider-credentials`. Defaults to `https://api.aiven.io`. Validated like `AIVEN_AI_GATEWAY_BASE_URL`, and only by `provider-credentials`. |
 
 ## Troubleshooting and Limitations
 
