@@ -404,7 +404,7 @@ func (s *setupSession) runBeats() (approved []approvedWrite, exitCode int, done 
 				return nil, fail(s.deps, err.Error()), true
 			}
 			if len(picked) == 0 {
-				s.p.ui.line(0, fmt.Sprintf(laterHint, s.p.cmd))
+				s.p.ui.line(0, laterHint(s.p.cmd))
 				return nil, 0, true
 			}
 			prevPicked = map[string]bool{}

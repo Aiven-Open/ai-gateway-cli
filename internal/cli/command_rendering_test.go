@@ -5,11 +5,13 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -206,5 +208,17 @@ func TestCommandPrintsNothingForEmptyCommand(t *testing.T) {
 	var out bytes.Buffer
 	if newUI(&out, false, nil, true).command(2, "") || out.Len() != 0 {
 		t.Errorf("empty command printed %q", out.String())
+	}
+}
+
+// Setup wiring and product names exist for exactly the harnesses setup offers, help lists and launch dispatches.
+func TestHarnessRegistryMatchesSetupWiringAndLabels(t *testing.T) {
+	t.Parallel()
+	want := slices.Sorted(slices.Values(toolNames))
+	if got := slices.Sorted(maps.Keys(setupTools)); !slices.Equal(got, want) {
+		t.Errorf("setup wiring for %v, want %v", got, want)
+	}
+	if got := slices.Sorted(maps.Keys(toolLabels)); !slices.Equal(got, want) {
+		t.Errorf("product names for %v, want %v", got, want)
 	}
 }
