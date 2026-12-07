@@ -54,6 +54,8 @@ the eight npm tarballs.
 ### Repository layout
 
 - `cmd/aiven-ai-gateway`: binary entrypoint and VCS/ldflags version metadata.
+- `internal/aivenapi`: Aiven API client for an organization's provider
+  credentials, with offline vendor key checks.
 - `internal/cli`: command dispatch, inline terminal lists, plain-mode
   prompts, redacted diff previews and setup/launch orchestration.
 - `internal/config`: environment parsing, HTTPS origin validation and home

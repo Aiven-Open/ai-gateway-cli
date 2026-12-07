@@ -39,6 +39,12 @@ func main() {
 	if handled, code := cli.Informational(os.Args[1:], os.Environ(), deps); handled {
 		os.Exit(code)
 	}
+	// Organization administration talks only to the Aiven API and needs no gateway URL, home or cwd.
+	if len(os.Args) > 1 && os.Args[1] == "provider-credentials" {
+		os.Exit(
+			cli.Run(context.Background(), os.Args[1:], config.Env{Environ: os.Environ()}, deps),
+		)
+	}
 	env, err := config.Load(os.Environ())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "aiven-ai-gateway:", err)

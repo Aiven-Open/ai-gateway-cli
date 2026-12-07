@@ -338,10 +338,15 @@ func TestLaunchAcceptsCompatibleManualEnvironmentProvider(t *testing.T) {
 			s.env.Environ = append(
 				s.env.Environ,
 				"AIVEN_AI_GATEWAY_KEY=synthetic-other-key",
+				"AIVEN_TOKEN=synthetic-aiven-token",
 				"EDITOR=synthetic-editor",
 			)
 			if runtime.GOOS == "windows" {
-				s.env.Environ = append(s.env.Environ, "aiven_ai_gateway_key=synthetic-lower-case-key")
+				s.env.Environ = append(
+					s.env.Environ,
+					"aiven_ai_gateway_key=synthetic-lower-case-key",
+					"aiven_token=synthetic-lower-token",
+				)
 			}
 			before := configurationSnapshot(t, s.fakeHome)
 			r := s.run("launch", tool)
@@ -358,6 +363,9 @@ func TestLaunchAcceptsCompatibleManualEnvironmentProvider(t *testing.T) {
 				if config.SameVar(name, "AIVEN_AI_GATEWAY_KEY") {
 					count++
 				}
+				if config.SameVar(name, config.TokenVar) {
+					t.Errorf("organization token variable reached child: %q", name)
+				}
 			}
 			if editor, _ := child.envVar("EDITOR"); count != 1 || editor != "synthetic-editor" {
 				t.Errorf("gateway entries %d, editor %q", count, editor)
@@ -370,16 +378,21 @@ func TestLaunchAcceptsCompatibleManualEnvironmentProvider(t *testing.T) {
 }
 
 func TestFileBackedLaunchClearsInheritedGatewayKey(t *testing.T) {
-	for _, tool := range []string{"claude", "codex", "pi", "opencode", "omp"} {
+	for _, tool := range []string{"claude", "codex", "copilot", "pi", "opencode", "omp"} {
 		t.Run(tool, func(t *testing.T) {
 			s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid).configured(tool)
 			s.env.Environ = append(s.env.Environ,
 				"AIVEN_AI_GATEWAY_KEY=sk-inherited-other",
+				"AIVEN_TOKEN=inherited-aiven-token",
 				"ANTHROPIC_AUTH_TOKEN=sk-inherited-anthropic",
 				"EDITOR=synthetic-editor",
 			)
 			if runtime.GOOS == "windows" {
-				s.env.Environ = append(s.env.Environ, "aiven_ai_gateway_key=sk-inherited-lower")
+				s.env.Environ = append(
+					s.env.Environ,
+					"aiven_ai_gateway_key=sk-inherited-lower",
+					"aiven_token=inherited-lower-token",
+				)
 			}
 			r := s.run("launch", tool)
 			if r.code != 0 {
@@ -390,6 +403,9 @@ func TestFileBackedLaunchClearsInheritedGatewayKey(t *testing.T) {
 				name, _, _ := strings.Cut(kv, "=")
 				if config.SameVar(name, "AIVEN_AI_GATEWAY_KEY") {
 					t.Errorf("gateway credential variable reached child: %q", name)
+				}
+				if config.SameVar(name, config.TokenVar) {
+					t.Errorf("organization token variable reached child: %q", name)
 				}
 			}
 			if value, _ := c.envVar("EDITOR"); value != "synthetic-editor" {

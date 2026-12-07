@@ -18,7 +18,14 @@ const (
 )
 
 // commandNames are the subcommands of the launcher.
-var commandNames = []string{"launch", "setup", "login", "logout", "models"}
+var commandNames = []string{
+	"launch",
+	"setup",
+	"login",
+	"logout",
+	"models",
+	providerCredentialsCommand,
+}
 
 // CommandName is the command that reaches this binary again the way the user ran it. Only the wrapper's three values
 // of InvokedAsVar count, so the environment cannot put other text into a printed command.

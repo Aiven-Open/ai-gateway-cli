@@ -330,3 +330,57 @@ func TestCommandsRefuseToRunWithoutAHome(t *testing.T) {
 		t.Errorf("logout without a home touched the working directory: %v", err)
 	}
 }
+
+func TestProviderCredentialsRunsWithoutGatewayConfigOrHome(t *testing.T) {
+	var requests atomic.Int32
+	var gotAuth string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		gotAuth = r.Header.Get("Authorization")
+		if r.URL.Path != "/v1/organization/org1/ai-gateway/provider-credentials" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(
+			[]byte(
+				`{"providers":[{"provider":"openai","credential":null}]}`,
+			),
+		)
+	}))
+	defer server.Close()
+
+	bin := binary(t)
+	trust := t.TempDir()
+	certFile := filepath.Join(trust, "roots.pem")
+	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	if err := os.WriteFile(certFile, certificate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, base := range []string{"", "bogus", "http://127.0.0.1:1"} {
+		t.Run("base="+base, func(t *testing.T) {
+			cmd := exec.Command(bin, "provider-credentials", "list", "--org", "org1")
+			env := []string{
+				"PATH=" + os.Getenv("PATH"),
+				"AIVEN_WEB_URL=" + server.URL,
+				"AIVEN_TOKEN=tok-entry-point",
+				"SSL_CERT_FILE=" + certFile,
+				"SSL_CERT_DIR=" + trust,
+			}
+			if base != "" {
+				env = append(env, "AIVEN_AI_GATEWAY_BASE_URL="+base)
+			}
+			cmd.Env = env
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("err %v, output %q", err, out)
+			}
+			if !strings.Contains(string(out), "openai:\n  no credential stored\n") {
+				t.Fatalf("unexpected output %q", out)
+			}
+		})
+	}
+	if requests.Load() != 3 || gotAuth != "Bearer tok-entry-point" {
+		t.Fatalf("requests=%d, auth=%q", requests.Load(), gotAuth)
+	}
+}
