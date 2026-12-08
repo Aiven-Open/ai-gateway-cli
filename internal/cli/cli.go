@@ -209,7 +209,15 @@ func writeHelp(deps Deps, environ []string, plain bool) {
 			u.line(6, l)
 		}
 	}
-	u.printf("\n  %s claude | codex | pi | opencode | omp\n", u.paint(bold, "harness:"))
+	u.heading("Harnesses")
+	width := 0
+	for _, t := range toolNames {
+		width = max(width, len(t))
+	}
+	for _, t := range toolNames {
+		name := u.paint(bold+";"+cyan, t) + strings.Repeat(" ", width-len(t))
+		u.printf("  %s  %s\n", name, toolLabel(t))
+	}
 	u.heading("Output")
 	for _, l := range helpOutput {
 		u.line(2, l)

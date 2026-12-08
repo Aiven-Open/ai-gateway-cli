@@ -23,6 +23,11 @@ const (
 		"Claude models do not count."
 	claudeLimitRefusal = "Five models from other vendors are already chosen. Clear one to add another."
 	claudePlainLimit   = "Choose up to five models from other vendors. Claude models do not count."
+	// Without Claude models granted, every model counts towards the limit.
+	allLimitNote       = "Choose up to five models for Claude Code."
+	allLimitStatus     = "Up to %[2]d models, %[1]d chosen."
+	allLimitRefusal    = "Five models are already chosen. Clear one to add another."
+	allPlainLimit      = "Choose up to five models."
 	claudeNoneChosen   = "Choose at least one model."
 	claudeHaikuWarning = "Claude Code also sends background requests to the haiku tier: they go to %s."
 	claudeNoTierNote   = "Not in a tier, choose with /model in Claude Code: "
@@ -260,15 +265,19 @@ func claudeModelChoice(p presenter, table, flat []models.Model, aliases, kept []
 		}
 		return otherCount(table, on)
 	}
+	status, refusal := claudeLimitStatus, claudeLimitRefusal
+	if !grantsClaude(table) {
+		status, refusal = allLimitStatus, allLimitRefusal
+	}
 	c := choice{
 		title: "Choose models for Claude Code",
 		multi: true, ordered: true, allowBack: true, rail: true, theme: &p.ui.th,
 		status: func(picked []bool) string {
-			return fmt.Sprintf(claudeLimitStatus, others(picked), claude.MaxOtherModels)
+			return fmt.Sprintf(status, others(picked), claude.MaxOtherModels)
 		},
 		refuse: func(picked []bool, i int) string {
 			if !claude.IsClaude(table, aliases[i]) && others(picked) >= claude.MaxOtherModels {
-				return claudeLimitRefusal
+				return refusal
 			}
 			return ""
 		},
@@ -293,8 +302,12 @@ func pickClaudeModelsPlain(
 	table []models.Model,
 	offered, kept []string,
 ) ([]string, error) {
+	note, limit := claudeLimitNote, claudePlainLimit
+	if !grantsClaude(table) {
+		note, limit = allLimitNote, allPlainLimit
+	}
 	p.ui.line(2, "Choose models for Claude Code:")
-	p.ui.note(2, claudeLimitNote)
+	p.ui.note(2, note)
 	printGroupedModels(p, models.Grouped(table))
 	if len(kept) > 0 {
 		p.ui.line(2, claudeKeptNote+safe(strings.Join(kept, ", ")))
@@ -320,12 +333,18 @@ func pickClaudeModelsPlain(
 		case len(picks) == 0:
 			p.ui.line(2, claudeNoneChosen)
 		case otherCount(table, picks) > claude.MaxOtherModels:
-			p.ui.line(2, claudePlainLimit)
+			p.ui.line(2, limit)
 		default:
 			return picks, nil
 		}
 	}
 	return nil, errors.New("no answer: expected model numbers or ids")
+}
+
+// grantsClaude reports whether table grants any Anthropic model.
+func grantsClaude(table []models.Model) bool {
+	_, ok := models.FindPreset(table, models.PresetAnthropic)
+	return ok
 }
 
 // otherCount counts the aliases from vendors other than Anthropic, which Claude Code's limit applies to.

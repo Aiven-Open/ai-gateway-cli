@@ -329,7 +329,7 @@ func claudeRows(
 	if row, ok := projectPinRow(item, env, table, written); ok {
 		rows = append(rows, row)
 	}
-	if row, ok := claudeMenuRow(menu, ok); ok {
+	if row, ok := claudeMenuRow(menu, ok, table); ok {
 		rows = append(rows, row)
 	}
 	return rows
@@ -370,8 +370,9 @@ func projectPinRow(
 	}, true
 }
 
-// claudeMenuRow lists the other models the dedicated settings file puts in /model.
-func claudeMenuRow(menu claude.Menu, ok bool) (summaryRow, bool) {
+// claudeMenuRow lists the other models the dedicated settings file puts in /model. Discovery adds
+// nothing to name when table grants no Claude model.
+func claudeMenuRow(menu claude.Menu, ok bool, table []models.Model) (summaryRow, bool) {
 	if !ok {
 		return summaryRow{}, false
 	}
@@ -379,10 +380,11 @@ func claudeMenuRow(menu claude.Menu, ok bool) (summaryRow, bool) {
 	if len(menu.Others) > 0 {
 		values = append(values, shownModel(strings.Join(menu.Others, ", ")))
 	}
+	discovery := menu.Discovery && grantsClaude(table)
 	switch {
-	case menu.Discovery && len(values) > 0:
+	case discovery && len(values) > 0:
 		values = append(values, "and every Claude model your key grants")
-	case menu.Discovery:
+	case discovery:
 		values = append(values, "every Claude model your key grants")
 	}
 	return summaryRow{label: "Also in /model", values: values}, len(values) > 0

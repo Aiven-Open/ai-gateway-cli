@@ -14,7 +14,11 @@ import (
 // toolNames are the tools setup can configure, in menu order; each is also the name of its binary.
 var toolNames = []string{"pi", "opencode", "codex", "claude", "omp"}
 
-const laterHint = "To configure a harness later, run: %s setup <pi|opencode|codex|claude|omp>"
+// laterHint tells how to configure any harness in toolNames later.
+func laterHint(cmd string) string {
+	return "To configure a harness later, run: " + cmd +
+		" setup <" + strings.Join(toolNames, "|") + ">"
+}
 
 // discoverTools partitions toolNames into installed (found on PATH) and missing.
 func discoverTools(deps Deps) (installed, missing []string) {

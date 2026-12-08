@@ -119,7 +119,8 @@ Interactive `setup` offers curated presets (`Anthropic`, `OpenAI`,
 `Gemini`, `Open-weight`, filtered to models your key grants) and a
 searchable `Custom model…` picker; fresh Codex setup highlights `OpenAI`
 when the OpenAI preset is available (and uses the first choice when no
-preset matches).
+preset matches). When no preset matches, Codex, Pi, OpenCode and OMP offer
+`Recommended defaults`, the catalogue's default model, before `Custom model…`.
 Claude Code instead offers `Recommended defaults`
 and `Choose models`, plus `Keep current` when the key grants the configured model.
 `Choose models` takes any granted Claude models plus up to five models from

@@ -694,7 +694,8 @@ func buildModelMenu(
 	if !existing.present && tool == "codex" {
 		defaultModel = models.CodexOrFirst(table)
 	}
-	for _, pr := range models.Presets(table) {
+	presets := models.Presets(table)
+	for _, pr := range presets {
 		if defaultModel != "" && pr.Main == defaultModel {
 			defaultIdx = len(items)
 		}
@@ -702,6 +703,20 @@ func buildModelMenu(
 			option: option{label: pr.Name, detail: safe(pr.Main)},
 			sel:    harness.ModelSelection{Preset: pr.ID},
 		})
+	}
+	// Without a curated preset, offer the catalogue default by name: a zero selection would keep the
+	// current model, and the saved launcher preference is what Keep current already offers.
+	if len(presets) == 0 {
+		def := models.SonnetOrFirst(table)
+		if tool == "codex" {
+			def = models.CodexOrFirst(table)
+		}
+		if def != "" {
+			items = append(items, modelMenuItem{
+				option: option{label: "Recommended defaults", detail: safe(def)},
+				sel:    harness.ModelSelection{Model: def},
+			})
+		}
 	}
 	if n := countCustomModels(table); n > 0 {
 		items = append(items, modelMenuItem{
@@ -725,13 +740,14 @@ func modelDisplayDetail(table []models.Model, alias string) string {
 }
 
 // sharedSelection is the shared Default model answer as tool takes it. Claude Code takes a vendor
-// preset as its default model only, so its tier slots stay on granted Claude models.
+// preset as its default model only, so its tier slots stay on granted Claude models; without any,
+// it takes the whole preset, fast tier included.
 func sharedSelection(
 	tool string,
 	table []models.Model,
 	sel harness.ModelSelection,
 ) harness.ModelSelection {
-	if tool != "claude" || sel.Preset == "" {
+	if tool != "claude" || sel.Preset == "" || !grantsClaude(table) {
 		return sel
 	}
 	main, err := sel.ResolveMain(table)

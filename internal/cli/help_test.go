@@ -38,7 +38,12 @@ Commands
   models
       List your models by publisher, with exact ids for harness flags.
 
-  harness: claude | codex | pi | opencode | omp
+Harnesses
+  pi        Pi
+  opencode  OpenCode
+  codex     Codex
+  claude    Claude Code
+  omp       OMP
 
 Output
   Help and the model list go to stdout. Prompts, progress, previews, errors and
@@ -83,7 +88,7 @@ func TestHelpIsStyledOnlyOnAStdoutTerminal(t *testing.T) {
 					t.Errorf("%q: words differ from the plain help:\n%s", args, plain)
 				}
 				if tc.styled {
-					for _, want := range []string{"\x1b[1mCommands\x1b[0m", "  \x1b[1;36msetup\x1b[0m [harness]", "\x1b[1musage:\x1b[0m"} {
+					for _, want := range []string{"\x1b[1mCommands\x1b[0m", "\x1b[1mHarnesses\x1b[0m", "  \x1b[1;36mclaude\x1b[0m    Claude Code", "  \x1b[1;36msetup\x1b[0m [harness]", "\x1b[1musage:\x1b[0m"} {
 						if !strings.Contains(got, want) {
 							t.Errorf("%q: styled help lacks %q: %q", args, want, got)
 						}
@@ -93,5 +98,39 @@ func TestHelpIsStyledOnlyOnAStdoutTerminal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Every harness the help lists has a product name, and the argument check accepts it as a command, after launch and
+// after setup; it refuses a name the help does not list.
+func TestHelpListsEveryLaunchableHarness(t *testing.T) {
+	t.Parallel()
+	informational := func(args ...string) (bool, int) {
+		var out, errb strings.Builder
+		return cli.Informational(args, nil, cli.Deps{Stdout: &out, Stderr: &errb})
+	}
+	var help strings.Builder
+	cli.Informational(nil, nil, cli.Deps{Stdout: &help, Stderr: &strings.Builder{}})
+	_, section, _ := strings.Cut(help.String(), "\nHarnesses\n")
+	section, _, _ = strings.Cut(section, "\n\n")
+	entries := strings.Split(section, "\n")
+	if len(entries) != 5 {
+		t.Fatalf("help lists %d harnesses: %q", len(entries), section)
+	}
+	for _, entry := range entries {
+		name, label, _ := strings.Cut(strings.TrimSpace(entry), " ")
+		if label = strings.TrimSpace(label); label == "" || label == name {
+			t.Errorf("%q has no product name", entry)
+		}
+		for _, args := range [][]string{{name}, {"launch", name}, {"setup", name}} {
+			if handled, code := informational(args...); handled {
+				t.Errorf("%q refused with exit %d", args, code)
+			}
+		}
+	}
+	for _, args := range [][]string{{"vim"}, {"launch", "vim"}, {"setup", "vim"}} {
+		if handled, code := informational(args...); !handled || code == 0 {
+			t.Errorf("%q accepted: handled %v, exit %d", args, handled, code)
+		}
 	}
 }

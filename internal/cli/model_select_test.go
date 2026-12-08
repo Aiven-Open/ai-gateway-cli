@@ -22,6 +22,7 @@ const (
 	keyProductionOwned = "sk-test-production-owned"
 	keyGeminiFour      = "sk-test-gemini-four"
 	keyMixedFrontier   = "sk-test-mixed-frontier"
+	keyFastOpenWeight  = "sk-test-fast-open-weight"
 )
 
 func init() {
@@ -38,6 +39,7 @@ func init() {
 		"gpt-6.1-sol",
 		"gpt-6.2-sol",
 	)
+	keyModels[keyFastOpenWeight] = bareEntries("gemma-3-27b", "gpt-oss-20b", "qwen3-coder-30b")
 	keyModels[keyOpenWeightLA] = []string{
 		`{"id":"deepseek-v3.2","object":"model","created":0,"owned_by":"DeepSeek","context_window_tokens":163840}`,
 		`{"id":"devstral-2-123b","object":"model","created":0,"owned_by":"Mistral AI","context_window_tokens":262144}`,
@@ -210,6 +212,61 @@ func TestSetupToLaunchPersistsChosenModelWithoutNativeDefault(t *testing.T) {
 	}
 }
 
+func assertNoProprietaryPreset(t *testing.T, stderr string) {
+	t.Helper()
+	for _, preset := range []string{") Anthropic (", ") OpenAI (", ") Gemini ("} {
+		if strings.Contains(stderr, preset) {
+			t.Errorf("open-weight key offers %q:\n%s", preset, stderr)
+		}
+	}
+}
+
+// Without a curated preset, plain single-tool setup offers the catalogue default before Custom model…, and choosing
+// it on a rerun replaces a saved custom model rather than reusing it.
+func TestSetupPlainRecommendedDefaultsWithoutPresetReplacesSavedModel(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ tool, flag string }{
+		{"codex", ""}, {"pi", "--model"}, {"opencode", "-m"}, {"omp", "--model"},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			t.Parallel()
+			s := newSession(t, newGatewayDouble(t)).stdin(keyFastOpenWeight)
+			// Default model: 2=Custom model…, then gemma-3-27b; Default provider: n (launch only); Review: y.
+			s.deps.Prompter = &scriptedPrompter{answers: []string{"2", "gemma-3-27b", "n", "y"}}
+			r := s.run("setup", tc.tool, "--key-stdin", "--plain")
+			if r.code != 0 || !strings.Contains(r.stderr, "1) Recommended defaults (qwen3-coder-30b)") ||
+				!strings.Contains(r.stderr, "2) Custom model… (pick from 3 granted models)") {
+				t.Fatalf("fresh setup: exit %d, stderr %s", r.code, r.stderr)
+			}
+			assertNoProprietaryPreset(t, r.stderr)
+			// Default model: 2=Recommended defaults; Default provider: n; Review: y.
+			s.deps.Prompter = &scriptedPrompter{answers: []string{"2", "n", "y"}}
+			r = s.run("setup", tc.tool, "--plain")
+			if r.code != 0 || !strings.Contains(r.stderr, "1) Keep current (gemma-3-27b)") ||
+				!strings.Contains(r.stderr, "2) Recommended defaults (qwen3-coder-30b)") {
+				t.Fatalf("rerun: exit %d, stderr %s", r.code, r.stderr)
+			}
+			if tc.tool == "codex" {
+				if got := codexConfigOf(t, s).Model; got != "qwen3-coder-30b" {
+					t.Errorf("codex model = %q, want qwen3-coder-30b", got)
+				}
+				return
+			}
+			if got, err := config.LoadModelPref(s.fakeHome, s.env.BaseURL, tc.tool); err != nil ||
+				got != "qwen3-coder-30b" {
+				t.Errorf("saved model = %q, %v; want qwen3-coder-30b", got, err)
+			}
+			if lr := s.run("launch", tc.tool); lr.code != 0 {
+				t.Fatalf("launch: exit %d, stderr %s", lr.code, lr.stderr)
+			}
+			want := []string{tc.tool, tc.flag, "aiven/qwen3-coder-30b"}
+			if got := s.runner.calls[0].argv; !slices.Equal(got, want) {
+				t.Errorf("launch argv = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestSetupPlainFreshOpenWeightPresetOnLAKey(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"claude", "codex", "pi", "opencode", "omp"} {
@@ -231,6 +288,7 @@ func TestSetupPlainFreshOpenWeightPresetOnLAKey(t *testing.T) {
 			if !strings.Contains(r.stderr, first) {
 				t.Fatalf("expected %q as default option 1:\n%s", first, r.stderr)
 			}
+			assertNoProprietaryPreset(t, r.stderr)
 			gotProbes := probes()
 			switch tool {
 			case "claude":

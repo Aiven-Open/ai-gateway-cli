@@ -11,6 +11,7 @@ import (
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
 
@@ -244,5 +245,28 @@ func TestReviewSummaryMasksKeyShapedModels(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Review promises discovered Claude models only when the key grants one.
+func TestReviewNamesDiscoveredClaudeModelsOnlyWhenGranted(t *testing.T) {
+	t.Parallel()
+	withClaude := []models.Model{{Alias: "claude-sonnet-5-5", Owner: "Anthropic"}, {Alias: "glm-5"}}
+	openOnly := []models.Model{{Alias: "glm-5"}, {Alias: "kimi-k3"}}
+	for _, tc := range []struct {
+		name   string
+		table  []models.Model
+		others []string
+		want   []string
+	}{
+		{"Claude granted", withClaude, nil, []string{"every Claude model your key grants"}},
+		{"Claude granted with others", withClaude, []string{"glm-5"}, []string{"glm-5", "and every Claude model your key grants"}},
+		{"no Claude with others", openOnly, []string{"kimi-k3"}, []string{"kimi-k3"}},
+		{"no Claude and no others", openOnly, nil, nil},
+	} {
+		row, ok := claudeMenuRow(claude.Menu{Others: tc.others, Discovery: true}, true, tc.table)
+		if ok != (tc.want != nil) || !slices.Equal(row.values, tc.want) {
+			t.Errorf("%s: row %v (shown %v), want %v", tc.name, row.values, ok, tc.want)
+		}
 	}
 }
