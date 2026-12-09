@@ -155,7 +155,8 @@ func geminiMain(ms []Model) string {
 		return a
 	}
 	for _, m := range Sorted(ms) {
-		if strings.HasPrefix(m.Alias, "gemini-") && !strings.Contains(m.Alias, "flash") {
+		if !m.IsNonChat() && strings.HasPrefix(m.Alias, "gemini-") &&
+			!strings.Contains(m.Alias, "flash") {
 			return m.Alias
 		}
 	}
@@ -163,7 +164,7 @@ func geminiMain(ms []Model) string {
 		return a
 	}
 	for _, m := range Sorted(ms) {
-		if strings.HasPrefix(m.Alias, "gemini-") {
+		if !m.IsNonChat() && strings.HasPrefix(m.Alias, "gemini-") {
 			return m.Alias
 		}
 	}

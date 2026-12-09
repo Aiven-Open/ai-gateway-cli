@@ -247,7 +247,10 @@ Both store explicit per-model protocols and base URLs. OMP uses ordinary
 API-key authentication and an explicit granted model list instead of
 provider discovery; rerun setup to refresh either tool's catalogue. All
 models returned by the gateway are retained in listings and catalogue
-configurations. The gateway controls catalogue access; the launcher applies
+configurations. Models whose id identifies them as embedding, reranker or
+decision (`clef`) models stay in listings and catalogues, but are skipped when
+choosing automatic defaults or protocol-check representatives whenever a
+chat-capable model is available. The gateway controls catalogue access; the launcher applies
 no public-model allowlist. Publisher and display names do not establish a
 protocol. OpenCode checks a granted representative on its one protocol.
 Successful basic checks establish only the tested model's route.

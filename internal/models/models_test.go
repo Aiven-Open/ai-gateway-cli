@@ -1,0 +1,196 @@
+// Copyright (c) 2026 Aiven, Helsinki, Finland. https://aiven.io/
+
+package models_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/aiven-open/ai-gateway-cli/internal/models"
+)
+
+func TestModelIsNonChat(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		alias string
+		want  bool
+	}{
+		{alias: "qwen3-embedding-8b", want: true},
+		{alias: "qwen3-reranker-8b", want: true},
+		{alias: "Qwen3-Embedding-8B", want: true},
+		{alias: "qwen3_embedding_8b", want: true},
+		{alias: "qwen3.reranker.8b", want: true},
+		{alias: "accounts/fireworks/models/qwen3-embedding-8b", want: true},
+		{alias: "text-embedding-3-large", want: true},
+		{alias: "text-embedding-ada-002", want: true},
+		{alias: "gemini-embedding-001", want: true},
+		{alias: "cohere-embed-v4", want: true},
+		{alias: "cohere-rerank-v3.5", want: true},
+		{alias: "bge-reranker-v2-m3", want: true},
+		{alias: "jina-embeddings-v3", want: true},
+		{alias: "nomic-embed-text-v1.5", want: true},
+		{alias: "clef", want: true},
+		{alias: "clef-flash", want: true},
+		{alias: "Clef-Flash", want: true},
+		{alias: "glm-5.4", want: false},
+		{alias: "glm-5-4", want: false},
+		{alias: "kimi-k3.1-pro", want: false},
+		{alias: "kimi-k3-1-pro", want: false},
+		{alias: "deepseek-v4.1-flash-1017", want: false},
+		{alias: "deepseek-4-1-flash-1017", want: false},
+		{alias: "qwen4-max", want: false},
+		{alias: "muse-spark-open", want: false},
+		{alias: "minimax-m3", want: false},
+		{alias: "hy4-flash", want: false},
+		{alias: "nemotron-lightning-3.5-30b-a3b", want: false},
+		{alias: "ultramarine-1-flash", want: false},
+		{alias: "claude-sonnet-5-5", want: false},
+		{alias: "gpt-6.2-sol", want: false},
+		{alias: "gemini-4-neon", want: false},
+		{alias: models.Router, want: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.alias, func(t *testing.T) {
+			t.Parallel()
+			if got := (models.Model{Alias: tc.alias}).IsNonChat(); got != tc.want {
+				t.Errorf("Model{%q}.IsNonChat() = %v, want %v", tc.alias, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDefaultsSkipEmbeddingAndRerankerModels(t *testing.T) {
+	t.Parallel()
+
+	t.Run(
+		"non-curated open-weight catalog skips decision, embedding and reranker models",
+		func(t *testing.T) {
+			t.Parallel()
+			table := modelList(
+				"clef",
+				"clef-flash",
+				"qwen3-embedding-8b",
+				"qwen3-reranker-8b",
+				"qwen4-max",
+				"ultramarine-1-flash",
+			)
+			if got := models.FirstAlias(table); got != "qwen4-max" {
+				t.Errorf("FirstAlias = %q, want qwen4-max", got)
+			}
+			if got := models.SonnetOrFirst(table); got != "qwen4-max" {
+				t.Errorf("SonnetOrFirst = %q, want qwen4-max", got)
+			}
+			if got := models.CodexOrFirst(table); got != "qwen4-max" {
+				t.Errorf("CodexOrFirst = %q, want qwen4-max", got)
+			}
+			if got := models.OpenWeightOrFirst(table); got != "qwen4-max" {
+				t.Errorf("OpenWeightOrFirst = %q, want qwen4-max", got)
+			}
+			if got := models.DefaultAlias(table, "qwen"); got != "qwen4-max" {
+				t.Errorf("DefaultAlias(qwen) = %q, want qwen4-max", got)
+			}
+			if got := models.FirstNotIn(table, "qwen4-max"); got != "ultramarine-1-flash" {
+				t.Errorf("FirstNotIn(qwen4-max) = %q, want ultramarine-1-flash", got)
+			}
+		},
+	)
+
+	t.Run("router beats embedding and reranker when no other chat model exists", func(t *testing.T) {
+		t.Parallel()
+		table := modelList(models.Router, "qwen3-embedding-8b", "qwen3-reranker-8b")
+		if got := models.FirstAlias(table); got != models.Router {
+			t.Errorf("FirstAlias = %q, want %q", got, models.Router)
+		}
+	})
+
+	t.Run("non-chat only table still returns a non-empty fallback", func(t *testing.T) {
+		t.Parallel()
+		table := modelList("qwen3-reranker-8b", "qwen3-embedding-8b")
+		if got := models.FirstAlias(table); got != "qwen3-embedding-8b" {
+			t.Errorf("FirstAlias = %q, want qwen3-embedding-8b", got)
+		}
+	})
+
+	t.Run("gemini preset skips gemini embedding model", func(t *testing.T) {
+		t.Parallel()
+		table := modelList("gemini-embedding-001", "gemini-3.8-flash")
+		p, ok := models.FindPreset(table, models.PresetGemini)
+		if !ok || p.Main != "gemini-3.8-flash" {
+			t.Fatalf("FindPreset(Gemini) = %+v, %v; want gemini-3.8-flash", p, ok)
+		}
+	})
+
+	t.Run("gemini embedding alone does not unlock Gemini preset", func(t *testing.T) {
+		t.Parallel()
+		table := modelList("gemini-embedding-001", "glm-5-4")
+		if _, ok := models.FindPreset(table, models.PresetGemini); ok {
+			t.Fatal("FindPreset(Gemini) matched gemini-embedding-001")
+		}
+		if got := models.SonnetOrFirst(table); got != "glm-5-4" {
+			t.Errorf("SonnetOrFirst = %q, want glm-5-4", got)
+		}
+	})
+}
+
+func TestOpenWeightCatalogSlugVariants(t *testing.T) {
+	t.Parallel()
+
+	t.Run("dotted Verda EU catalog resolves Open-weight preset", func(t *testing.T) {
+		t.Parallel()
+		table := []models.Model{
+			{Alias: "glm-5.4", Owner: "Z.ai", Name: "GLM 5.4"},
+			{Alias: "kimi-k3.1-pro", Owner: "Moonshot AI", Name: "Kimi K3.1 Pro"},
+			{
+				Alias: "deepseek-v4.1-flash-1017",
+				Owner: "DeepSeek",
+				Name:  "DeepSeek V4.1 Flash 1017",
+			},
+		}
+		presets := models.Presets(table)
+		if len(presets) != 1 || presets[0].ID != models.PresetOpenWeight {
+			t.Fatalf("Presets = %+v, want only Open-weight", presets)
+		}
+		if presets[0].Main != "deepseek-v4.1-flash-1017" ||
+			presets[0].Haiku != "deepseek-v4.1-flash-1017" {
+			t.Errorf("Open-weight preset = %+v", presets[0])
+		}
+		if got := models.SonnetOrFirst(table); got != "deepseek-v4.1-flash-1017" {
+			t.Errorf("SonnetOrFirst = %q, want deepseek-v4.1-flash-1017", got)
+		}
+		if got := models.CodexOrFirst(table); got != "deepseek-v4.1-flash-1017" {
+			t.Errorf("CodexOrFirst = %q, want deepseek-v4.1-flash-1017", got)
+		}
+	})
+
+	t.Run("hyphenated Verda EU catalog falls back cleanly without presets", func(t *testing.T) {
+		t.Parallel()
+		table := []models.Model{
+			{Alias: "glm-5-4", Owner: "Z.ai", Name: "GLM 5.4"},
+			{Alias: "kimi-k3-1-pro", Owner: "Moonshot AI", Name: "Kimi K3.1 Pro"},
+			{
+				Alias: "deepseek-4-1-flash-1017",
+				Owner: "DeepSeek",
+				Name:  "DeepSeek V4.1 Flash 1017",
+			},
+		}
+		if presets := models.Presets(table); len(presets) != 0 {
+			t.Fatalf("Presets = %+v, want empty", presets)
+		}
+		if got := models.SonnetOrFirst(table); got != "deepseek-4-1-flash-1017" {
+			t.Errorf("SonnetOrFirst = %q, want deepseek-4-1-flash-1017", got)
+		}
+		if got := models.CodexOrFirst(table); got != "deepseek-4-1-flash-1017" {
+			t.Errorf("CodexOrFirst = %q, want deepseek-4-1-flash-1017", got)
+		}
+		var groups []string
+		for _, g := range models.Grouped(table) {
+			groups = append(groups, g.Name)
+		}
+		wantGroups := []string{"DeepSeek", "Moonshot AI", "Z.ai"}
+		if !slices.Equal(groups, wantGroups) {
+			t.Errorf("groups = %v, want %v", groups, wantGroups)
+		}
+	})
+}

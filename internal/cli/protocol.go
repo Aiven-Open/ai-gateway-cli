@@ -83,6 +83,9 @@ func toolChecks(
 	case "pi", "omp":
 		byProtocol := map[models.Protocol]string{}
 		for _, m := range models.Sorted(table) {
+			if m.IsNonChat() {
+				continue
+			}
 			protocol := models.ModelProtocol(m.Alias)
 			if byProtocol[protocol] == "" {
 				byProtocol[protocol] = m.Alias
