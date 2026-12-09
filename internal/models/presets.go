@@ -142,7 +142,7 @@ func openAIMain(ms []Model) string {
 		return a
 	}
 	for _, m := range Sorted(ms) {
-		if strings.HasPrefix(m.Alias, "gpt-") && m.Alias != "gpt-oss" &&
+		if !m.IsNonChat() && strings.HasPrefix(m.Alias, "gpt-") && m.Alias != "gpt-oss" &&
 			!strings.HasPrefix(m.Alias, "gpt-oss-") {
 			return m.Alias
 		}
@@ -155,7 +155,8 @@ func geminiMain(ms []Model) string {
 		return a
 	}
 	for _, m := range Sorted(ms) {
-		if strings.HasPrefix(m.Alias, "gemini-") && !strings.Contains(m.Alias, "flash") {
+		if !m.IsNonChat() && strings.HasPrefix(m.Alias, "gemini-") &&
+			!strings.Contains(m.Alias, "flash") {
 			return m.Alias
 		}
 	}
@@ -163,7 +164,7 @@ func geminiMain(ms []Model) string {
 		return a
 	}
 	for _, m := range Sorted(ms) {
-		if strings.HasPrefix(m.Alias, "gemini-") {
+		if !m.IsNonChat() && strings.HasPrefix(m.Alias, "gemini-") {
 			return m.Alias
 		}
 	}
@@ -219,9 +220,11 @@ func (m Model) IsClaude() bool {
 	return false
 }
 
-// claudeModels is ms without the models IsClaude rejects.
+// claudeModels is ms without the models IsClaude rejects or non-chat models.
 func claudeModels(ms []Model) []Model {
-	return slices.DeleteFunc(slices.Clone(ms), func(m Model) bool { return !m.IsClaude() })
+	return slices.DeleteFunc(slices.Clone(ms), func(m Model) bool {
+		return !m.IsClaude() || m.IsNonChat()
+	})
 }
 
 // AnthropicTiers returns the first granted Anthropic model of each Claude tier's own order, matched

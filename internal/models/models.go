@@ -51,10 +51,10 @@ func FirstGranted(ms []Model, aliases ...string) string {
 	return ""
 }
 
-// DefaultAlias returns the first alias in sorted order with prefix, else SonnetOrFirst.
+// DefaultAlias returns the first chat alias in sorted order with prefix, else SonnetOrFirst.
 func DefaultAlias(ms []Model, prefix string) string {
 	for _, m := range Sorted(ms) {
-		if strings.HasPrefix(m.Alias, prefix) {
+		if !m.IsNonChat() && strings.HasPrefix(m.Alias, prefix) {
 			return m.Alias
 		}
 	}
@@ -94,21 +94,27 @@ func CodexOrFirst(ms []Model) string {
 	return SonnetOrFirst(ms)
 }
 
-// FirstNotIn returns the first non-router alias in sorted order not in used, else FirstAlias.
+// FirstNotIn returns the first non-router chat alias in sorted order not in used, else FirstAlias.
 func FirstNotIn(ms []Model, used ...string) string {
 	for _, m := range Sorted(ms) {
-		if m.Alias != Router && !slices.Contains(used, m.Alias) {
+		if m.Alias != Router && !m.IsNonChat() && !slices.Contains(used, m.Alias) {
 			return m.Alias
 		}
 	}
 	return FirstAlias(ms)
 }
 
-// FirstAlias returns the first non-router alias in sorted order; the router only when it is all the table has; "" when empty.
+// FirstAlias returns the first non-router chat alias in sorted order, else the router when granted,
+// else the first alias in sorted order; "" when empty.
 func FirstAlias(ms []Model) string {
 	sorted := Sorted(ms)
 	for _, m := range sorted {
-		if m.Alias != Router {
+		if m.Alias != Router && !m.IsNonChat() {
+			return m.Alias
+		}
+	}
+	for _, m := range sorted {
+		if m.Alias == Router {
 			return m.Alias
 		}
 	}
@@ -116,6 +122,21 @@ func FirstAlias(ms []Model) string {
 		return sorted[0].Alias
 	}
 	return ""
+}
+
+// IsNonChat reports whether m's alias names an embedding, reranker or SystemOne decision model
+// (such as clef), which cannot serve chat or coding completions and must not be chosen as a
+// default or protocol-check representative.
+func (m Model) IsNonChat() bool {
+	for _, tok := range strings.FieldsFunc(strings.ToLower(m.Alias), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	}) {
+		switch tok {
+		case "embed", "embedding", "embeddings", "rerank", "reranker", "rerankers", "clef":
+			return true
+		}
+	}
+	return false
 }
 
 // Priced reports whether both prices are present and nonzero.
