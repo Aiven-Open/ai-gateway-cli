@@ -223,6 +223,23 @@ func TestLaunchRejectsMissingConfiguredDefaultWithoutRefreshingMetadata(t *testi
 			t.Parallel()
 			s := newSession(t, newGatewayDouble(t)).configured(tool).loggedIn(keyMidContext)
 			before := configurationSnapshot(t, s.fakeHome)
+			if tool == "opencode" {
+				if r := s.run("launch", "opencode"); r.code != 0 || len(s.runner.calls) != 1 ||
+					!slices.Equal(s.runner.calls[0].argv, []string{"opencode"}) {
+					t.Fatalf("root launch: exit %d, calls %+v, stderr %s", r.code, s.runner.calls, r.stderr)
+				}
+				for _, args := range [][]string{{"launch", "opencode", "run", "hi"}, {"launch", "opencode", "mini"}} {
+					r := s.run(args...)
+					if r.code != 1 || !strings.Contains(r.stderr, "selected default is absent") ||
+						len(s.runner.calls) != 1 {
+						t.Fatalf("%v: exit %d, calls %d: %s", args, r.code, len(s.runner.calls), r.stderr)
+					}
+				}
+				if after := configurationSnapshot(t, s.fakeHome); !reflect.DeepEqual(before, after) {
+					t.Fatal("stale configuration was silently refreshed")
+				}
+				return
+			}
 			r := s.run("launch", tool)
 			if r.code != 1 || !strings.Contains(r.stderr, "selected default is absent") ||
 				len(s.runner.calls) != 0 {
@@ -697,6 +714,50 @@ func TestLaunchUsesPersistedModelPrefsAndFallsBackWhenUngranted(t *testing.T) {
 				nil,
 			); err != nil {
 				t.Fatal(err)
+			}
+			if tc.tool == "opencode" {
+				if r := s.run("launch", "opencode"); r.code != 0 {
+					t.Fatalf("launch root: exit %d, stderr %q", r.code, r.stderr)
+				}
+				if got := s.runner.calls[0].argv; !slices.Equal(got, []string{"opencode"}) {
+					t.Fatalf("root argv = %v, want [opencode]", got)
+				}
+				if r := s.run("launch", "opencode", "run", "hi"); r.code != 0 {
+					t.Fatalf("launch persisted run: exit %d, stderr %q", r.code, r.stderr)
+				}
+				if got := s.runner.calls[1].argv; !slices.Equal(
+					got,
+					[]string{"opencode", "run", "-m", "aiven/glm", "hi"},
+				) {
+					t.Fatalf("run argv = %v, want [opencode run -m aiven/glm hi]", got)
+				}
+				if r := s.run("launch", "opencode", "--", "run", "-m", "aiven/gpt-sol", "hi"); r.code != 0 {
+					t.Fatalf("launch native override: exit %d, stderr %q", r.code, r.stderr)
+				}
+				if got := s.runner.calls[2].argv; !slices.Equal(
+					got,
+					[]string{"opencode", "run", "-m", "aiven/gpt-sol", "hi"},
+				) {
+					t.Fatalf("argv override = %v", got)
+				}
+				if err := config.SaveModelPrefs(
+					s.fakeHome,
+					s.env.BaseURL,
+					map[string]string{"opencode": "retired-alias"},
+					nil,
+				); err != nil {
+					t.Fatal(err)
+				}
+				if r := s.run("launch", "opencode", "run", "hi"); r.code != 0 {
+					t.Fatalf("launch fallback: exit %d, stderr %q", r.code, r.stderr)
+				}
+				if got := s.runner.calls[3].argv; !slices.Equal(
+					got,
+					[]string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"},
+				) {
+					t.Fatalf("argv fallback = %v, want claude-sonnet", got)
+				}
+				return
 			}
 			if r := s.run("launch", tc.tool); r.code != 0 {
 				t.Fatalf("launch persisted: exit %d, stderr %q", r.code, r.stderr)

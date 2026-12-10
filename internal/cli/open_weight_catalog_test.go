@@ -200,18 +200,25 @@ func assertConfiguredToolModel(t *testing.T, s *session, tool, wantModel string)
 		if got := codexConfigOf(t, s).Model; got != wantModel {
 			t.Errorf("codex model = %q, want %q", got, wantModel)
 		}
-	case "pi", "opencode", "omp":
+	case "opencode":
+		if lr := s.run("launch", "opencode", "run", "hi"); lr.code != 0 {
+			t.Fatalf("launch opencode run failed (exit %d):\n%s", lr.code, lr.stderr)
+		}
+		if len(s.runner.calls) == 0 {
+			t.Fatalf("launch opencode run did not exec")
+		}
+		wantArgv := []string{"opencode", "run", "-m", "aiven/" + wantModel, "hi"}
+		if got := s.runner.calls[len(s.runner.calls)-1].argv; !slices.Equal(got, wantArgv) {
+			t.Errorf("launch opencode run argv = %v, want %v", got, wantArgv)
+		}
+	case "pi", "omp":
 		if lr := s.run("launch", tool); lr.code != 0 {
 			t.Fatalf("launch %s failed (exit %d):\n%s", tool, lr.code, lr.stderr)
 		}
 		if len(s.runner.calls) == 0 {
 			t.Fatalf("launch %s did not exec", tool)
 		}
-		flag := "--model"
-		if tool == "opencode" {
-			flag = "-m"
-		}
-		wantArgv := []string{tool, flag, "aiven/" + wantModel}
+		wantArgv := []string{tool, "--model", "aiven/" + wantModel}
 		if got := s.runner.calls[len(s.runner.calls)-1].argv; !slices.Equal(got, wantArgv) {
 			t.Errorf("launch %s argv = %v, want %v", tool, got, wantArgv)
 		}

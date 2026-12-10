@@ -78,6 +78,7 @@ type targetOutcome struct {
 	asDefault     bool
 	selection     harness.ModelSelection
 	resolvedModel string
+	nativeModel   string
 	// reason explains a status other than configured or unchanged; written lists files changed with recovery notes.
 	reason  string
 	written []string
@@ -225,6 +226,12 @@ func (r *setupRun) finish() int {
 				}
 			} else {
 				u.line(indent, "native default left as it was")
+				if o.tool == "opencode" {
+					u.line(
+						indent,
+						"Interactive opencode reads model from opencode.json; opencode run and v2 mini accept -m.",
+					)
+				}
 			}
 			ready = append(ready, o)
 		} else if o.status == statusDeclined {
@@ -236,6 +243,27 @@ func (r *setupRun) finish() int {
 	if len(ready) > 0 {
 		u.heading("Start a session")
 		for _, o := range ready {
+			if o.tool == "opencode" && !opencodeUsesAivenDefault(o) {
+				u.command(2, r.p.cmd+" opencode run <message>")
+				if o.resolvedModel != "" && safe(o.resolvedModel) == o.resolvedModel {
+					u.note(
+						4,
+						"Saved model (run, or interactive "+r.p.cmd+" opencode mini on v2): "+o.resolvedModel,
+					)
+				}
+				if o.nativeModel != "" && safe(o.nativeModel) == o.nativeModel {
+					u.note(
+						4,
+						"Interactive "+r.p.cmd+" opencode uses opencode.json ("+o.nativeModel+")",
+					)
+				} else {
+					u.note(
+						4,
+						"Interactive "+r.p.cmd+" opencode uses native opencode.json model selection",
+					)
+				}
+				continue
+			}
 			u.command(2, r.p.cmd+" "+o.tool)
 			// The model goes on a line of its own: a copied command line must not pass it to the tool.
 			if o.resolvedModel != "" && safe(o.resolvedModel) == o.resolvedModel {
@@ -299,6 +327,10 @@ func (r *setupRun) finish() int {
 		}
 	}
 	return code
+}
+
+func opencodeUsesAivenDefault(o *targetOutcome) bool {
+	return o.resolvedModel != "" && o.nativeModel == "aiven/"+o.resolvedModel
 }
 
 // directCommand is the native invocation that uses what setup wrote. With Aiven as the default the bare binary does.

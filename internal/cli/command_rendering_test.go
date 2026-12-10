@@ -121,7 +121,7 @@ func TestCommandRenderingEquivalenceGrid(t *testing.T) {
 		"\u2069",
 		"\xff",
 	)
-	for _, tool := range []string{"pi", "opencode", "omp"} {
+	for _, tool := range []string{"pi", "omp"} {
 		for _, control := range controls {
 			for _, id := range []string{control + "model", "mo" + control + "del", "model" + control} {
 				for _, colored := range []bool{false, true} {
@@ -184,11 +184,7 @@ func TestCommandRenderingEquivalenceGrid(t *testing.T) {
 						if err != nil {
 							t.Fatalf("%s: %q: %v", sh, printed, err)
 						}
-						flag := "--model"
-						if tool == "opencode" {
-							flag = "-m"
-						}
-						want := fmt.Sprintf("%s\x00aiven/%s\x00", flag, id)
+						want := fmt.Sprintf("--model\x00aiven/%s\x00", id)
 						if string(got) != want {
 							t.Fatalf("%s: %q passed %q, want %q", sh, printed, got, want)
 						}
@@ -199,6 +195,24 @@ func TestCommandRenderingEquivalenceGrid(t *testing.T) {
 				}
 			})
 		}
+	}
+	if got := directCommand(
+		config.Env{},
+		"opencode",
+		[]models.Model{{Alias: "m"}},
+		false,
+		harness.ModelSelection{},
+	); got != "" {
+		t.Errorf("directCommand(opencode, default=false) = %q, want empty", got)
+	}
+	if got := directCommand(
+		config.Env{},
+		"opencode",
+		[]models.Model{{Alias: "m"}},
+		true,
+		harness.ModelSelection{},
+	); got != "opencode" {
+		t.Errorf("directCommand(opencode, default=true) = %q, want opencode", got)
 	}
 }
 

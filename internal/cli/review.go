@@ -8,6 +8,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 	"io"
 	"path/filepath"
@@ -259,8 +260,23 @@ func summaryRows(item pendingPreview, env config.Env, table []models.Model) []su
 	t := item.target
 	model := resolvedToolModel(t.out.tool, env, table, t.plan, t.planSel)
 	rows := []summaryRow{{label: "Default model", values: []string{shownModel(model)}}}
-	if t.out.tool == "claude" {
+	switch t.out.tool {
+	case "claude":
 		rows = claudeRows(item, env, table, model)
+	case "opencode":
+		native := ""
+		if len(t.plan.Files) > 0 {
+			native = opencode.NativeModel(t.plan.Files[0].Data)
+		}
+		if native != "aiven/"+model {
+			rows = []summaryRow{{label: "Run/mini model", values: []string{shownModel(model)}}}
+			if native != "" {
+				rows = append(
+					rows,
+					summaryRow{label: "Plain opencode", values: []string{shownModel(native)}},
+				)
+			}
+		}
 	}
 	provider := "not changed"
 	if t.out.asDefault {

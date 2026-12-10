@@ -187,10 +187,20 @@ func TestReferenceAcceptsOnlyASubstitution(t *testing.T) {
 
 func TestLaunchAddsTheDefaultModelUnlessTheArgsChooseOne(t *testing.T) {
 	in := input(t)
-	if _, err := opencode.Launch(in); err == nil {
-		t.Error("Launch added a model setup did not configure")
+	for _, args := range [][]string{{"run", "hi"}, {"mini"}} {
+		in.Args = args
+		if _, err := opencode.Launch(in); err == nil {
+			t.Errorf("Launch(%q) added a model setup did not configure", args)
+		}
 	}
-	for _, args := range [][]string{{"--model=aiven/glm"}, {"auth", "login"}} {
+	for _, args := range [][]string{
+		nil,
+		{"."},
+		{"--model=aiven/glm"},
+		{"auth", "login"},
+		{"--wizard"},
+		{"--completions", "bash"},
+	} {
 		in.Args = args
 		if _, err := opencode.Launch(in); err != nil {
 			t.Errorf("Launch(%q) without a config, adding no model: %v", args, err)
@@ -199,14 +209,39 @@ func TestLaunchAddsTheDefaultModelUnlessTheArgsChooseOne(t *testing.T) {
 	in.Args = nil
 	setUp(t, in)
 	for _, tc := range []struct{ args, want []string }{
-		{nil, []string{"opencode", "-m", "aiven/claude-sonnet"}},
-		{[]string{"."}, []string{"opencode", "-m", "aiven/claude-sonnet", "."}},
-		{[]string{"--prompt", "models"}, []string{"opencode", "-m", "aiven/claude-sonnet", "--prompt", "models"}},
+		{nil, []string{"opencode"}},
+		{[]string{"."}, []string{"opencode", "."}},
+		{[]string{"--continue"}, []string{"opencode", "--continue"}},
+		{[]string{"/tmp/project"}, []string{"opencode", "/tmp/project"}},
+		{[]string{"/tmp/project", "-m", "other/x"}, []string{"opencode", "/tmp/project", "-m", "other/x"}},
+		{[]string{"--prompt", "models"}, []string{"opencode", "--prompt", "models"}},
+		{[]string{"--prompt", "run"}, []string{"opencode", "--prompt", "run"}},
+		{[]string{"--standalone"}, []string{"opencode", "--standalone"}},
+		{[]string{"--server", "http://127.0.0.1:4096"}, []string{"opencode", "--server", "http://127.0.0.1:4096"}},
+		{[]string{"run"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet"}},
 		{[]string{"run", "hi"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"}},
 		{[]string{"run", "--pure", "hi"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet", "--pure", "hi"}},
+		{[]string{"--server", "http://127.0.0.1:4096", "run", "hi"}, []string{"opencode", "--server", "http://127.0.0.1:4096", "run", "-m", "aiven/claude-sonnet", "hi"}},
+		{[]string{"--log-level", "INFO", "run", "hi"}, []string{"opencode", "--log-level", "INFO", "run", "-m", "aiven/claude-sonnet", "hi"}},
+		{[]string{"run", "-m", "other/x", "hi"}, []string{"opencode", "run", "-m", "other/x", "hi"}},
+		{[]string{"run", "--model=other/x", "hi"}, []string{"opencode", "run", "--model=other/x", "hi"}},
+		{[]string{"run", "--help"}, []string{"opencode", "run", "--help"}},
+		{[]string{"run", "hi", "--", "-m", "other/x"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi", "--", "-m", "other/x"}},
+		{[]string{"mini"}, []string{"opencode", "mini", "-m", "aiven/claude-sonnet"}},
+		{[]string{"mini", "--continue"}, []string{"opencode", "mini", "-m", "aiven/claude-sonnet", "--continue"}},
+		{[]string{"mini", "--prompt", "hi"}, []string{"opencode", "mini", "-m", "aiven/claude-sonnet", "--prompt", "hi"}},
+		{[]string{"mini", "-m", "other/x"}, []string{"opencode", "mini", "-m", "other/x"}},
+		{[]string{"mini", "--help"}, []string{"opencode", "mini", "--help"}},
 		{[]string{"--log-level", "INFO", "models", "aiven"}, []string{"opencode", "--log-level", "INFO", "models", "aiven"}},
+		{[]string{"models"}, []string{"opencode", "models"}},
 		{[]string{"--model=aiven/glm"}, []string{"opencode", "--model=aiven/glm"}},
 		{[]string{"auth", "login"}, []string{"opencode", "auth", "login"}},
+		{[]string{"service", "status"}, []string{"opencode", "service", "status"}},
+		{[]string{"--help"}, []string{"opencode", "--help"}},
+		{[]string{"--wizard"}, []string{"opencode", "--wizard"}},
+		{[]string{"--completions", "zsh"}, []string{"opencode", "--completions", "zsh"}},
+		{[]string{"--", "--model"}, []string{"opencode", "--", "--model"}},
+		{[]string{"--", "run", "-m", "other/x"}, []string{"opencode", "--", "run", "-m", "other/x"}},
 	} {
 		in.Args = tc.args
 		plan, err := opencode.Launch(in)
@@ -214,15 +249,31 @@ func TestLaunchAddsTheDefaultModelUnlessTheArgsChooseOne(t *testing.T) {
 			t.Errorf("Launch(%q) = %+v, %v; want argv %q", tc.args, plan, err, tc.want)
 		}
 	}
-	in.Args = nil
+	// Stale local catalogue: root/non-injecting launches still exec cleanly, while injected run/mini fail.
 	in.Table = []models.Model{{Alias: "claude-sonnet-5-5"}}
-	if _, err := opencode.Launch(
-		in,
-	); err == nil ||
-		!strings.Contains(err.Error(), "refresh with setup") {
-		t.Errorf("Launch with a default missing from the catalogue: %v", err)
+	for _, tc := range []struct{ args, want []string }{
+		{nil, []string{"opencode"}},
+		{[]string{"."}, []string{"opencode", "."}},
+		{[]string{"--continue"}, []string{"opencode", "--continue"}},
+		{[]string{"run", "-m", "aiven/glm", "hi"}, []string{"opencode", "run", "-m", "aiven/glm", "hi"}},
+	} {
+		in.Args = tc.args
+		plan, err := opencode.Launch(in)
+		if err != nil || !slices.Equal(plan.Argv, tc.want) {
+			t.Errorf("Launch(%q) with stale catalogue = %+v, %v; want %q", tc.args, plan, err, tc.want)
+		}
+	}
+	for _, args := range [][]string{{"run", "hi"}, {"mini"}} {
+		in.Args = args
+		if _, err := opencode.Launch(
+			in,
+		); err == nil ||
+			!strings.Contains(err.Error(), "refresh with setup") {
+			t.Errorf("Launch(%q) with a default missing from the catalogue: %v", args, err)
+		}
 	}
 	write(t, configPath(in), `{`)
+	in.Args = []string{"run", "hi"}
 	if _, err := opencode.Launch(
 		in,
 	); err == nil ||
@@ -341,6 +392,7 @@ func TestSetupLaunchAndReadyFollowXDGConfigHome(t *testing.T) {
 		!strings.Contains(err.Error(), "XDG_CONFIG_HOME is not an absolute path") {
 		t.Errorf("Setup with a relative XDG_CONFIG_HOME: %v", err)
 	}
+	in.Args = []string{"run", "hi"}
 	if _, err := opencode.Launch(in); err == nil || !strings.Contains(err.Error(), "XDG_CONFIG_HOME") {
 		t.Errorf("Launch with a relative XDG_CONFIG_HOME: %v", err)
 	}
@@ -396,6 +448,7 @@ func TestReadyAndLaunchRefuseAMissingHome(t *testing.T) {
 		t.Errorf("Ready without a home: %v", err)
 	}
 	in.UserHome = ""
+	in.Args = []string{"run", "hi"}
 	if _, err := opencode.Launch(in); err == nil || !errors.Is(err, config.ErrNoHome) {
 		t.Errorf("Launch without a home: %v", err)
 	}
@@ -418,12 +471,18 @@ func TestSetupAndModelForUseExplicitSelection(t *testing.T) {
 		t.Fatalf("opencode.json model = %v", got["model"])
 	}
 	lp, err := opencode.Launch(in)
-	if err != nil || !slices.Equal(lp.Argv, []string{"opencode", "-m", "aiven/gpt-sol"}) {
-		t.Fatalf("Launch(selected) = %v, %v", lp.Argv, err)
+	if err != nil || !slices.Equal(lp.Argv, []string{"opencode"}) {
+		t.Fatalf("Launch(root) = %v, %v", lp.Argv, err)
+	}
+	in.Args = []string{"run", "hi"}
+	lp, err = opencode.Launch(in)
+	if err != nil || !slices.Equal(lp.Argv, []string{"opencode", "run", "-m", "aiven/gpt-sol", "hi"}) {
+		t.Fatalf("Launch(selected run) = %v, %v", lp.Argv, err)
 	}
 	in.Selection = harness.ModelSelection{Model: "retired-model"}
 	lp, err = opencode.Launch(in)
-	if err != nil || !slices.Equal(lp.Argv, []string{"opencode", "-m", "aiven/claude-sonnet"}) {
+	if err != nil ||
+		!slices.Equal(lp.Argv, []string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"}) {
 		t.Fatalf("Launch(ungranted fallback) = %v, %v", lp.Argv, err)
 	}
 	in.Selection = harness.ModelSelection{Model: "gpt-sol"}
@@ -434,22 +493,13 @@ func TestSetupAndModelForUseExplicitSelection(t *testing.T) {
 	}
 }
 
-func TestModelArgsInjectsUnlessExplicitModelMetaOrSubcommand(t *testing.T) {
+func TestModelArgsInjectsRunAndMiniOnly(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ args, want []string }{
-		{nil, []string{"-m", "m"}},
-		{[]string{"run", "--pure", "hi"}, []string{"run", "-m", "m", "--pure", "hi"}},
+		{nil, nil},
+		{[]string{"run", "hi"}, []string{"run", "-m", "m", "hi"}},
+		{[]string{"mini", "--continue"}, []string{"mini", "-m", "m", "--continue"}},
 		{[]string{"run", "-m", "other/x", "hi"}, []string{"run", "-m", "other/x", "hi"}},
-		{[]string{"run", "hi", "--", "-m", "other/x"}, []string{"run", "-m", "m", "hi", "--", "-m", "other/x"}},
-		{[]string{"--continue"}, []string{"-m", "m", "--continue"}},
-		{[]string{"/tmp/project"}, []string{"-m", "m", "/tmp/project"}},
-		{[]string{"/tmp/project", "-m", "other/x"}, []string{"/tmp/project", "-m", "other/x"}},
-		{[]string{"--prompt", "models"}, []string{"-m", "m", "--prompt", "models"}},
-		{[]string{"--log-level", "INFO", "models", "aiven"}, []string{"--log-level", "INFO", "models", "aiven"}},
-		{[]string{"models"}, []string{"models"}},
-		{[]string{"auth", "list"}, []string{"auth", "list"}},
-		{[]string{"--help"}, []string{"--help"}},
-		{[]string{"--", "--model"}, []string{"--", "--model"}},
 	} {
 		if got := opencode.ModelArgs(tc.args, "m"); !slices.Equal(got, tc.want) {
 			t.Errorf("ModelArgs(%q) = %q, want %q", tc.args, got, tc.want)

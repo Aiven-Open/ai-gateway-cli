@@ -4,6 +4,7 @@
 package opencode
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -116,7 +117,7 @@ var reference = regexp.MustCompile(`^\{(?:env:[A-Za-z_][A-Za-z0-9_]*|file:[^{}\s
 // Reference reports whether value is an OpenCode substitution, which names the variable or file holding a key.
 func Reference(_, value string) bool { return reference.MatchString(value) }
 
-// ModelFor returns the -m value for sel against table, falling back to SonnetOrFirst.
+// ModelFor returns the provider/model selector for sel against table, falling back to SonnetOrFirst.
 func ModelFor(table []models.Model, sel harness.ModelSelection) string {
 	return "aiven/" + harness.AliasFor(table, sel)
 }
@@ -125,30 +126,32 @@ func ModelFor(table []models.Model, sel harness.ModelSelection) string {
 func takesValue(flag string) bool {
 	switch flag {
 	case "--prompt", "--log-level", "--port", "--hostname", "--session", "-s",
-		"--agent", "--title", "--format", "--file", "-f", "--attach", "--variant", "--dir":
+		"--agent", "--title", "--format", "--file", "-f", "--attach", "--variant", "--dir",
+		"--server", "--replay-limit":
 		return true
 	}
 	return false
 }
 
-// ModelArgs injects -m model for OpenCode interactive launches (including a positional project path or
-// options such as --prompt) and `run`, unless a model, provider, help/version flag or management subcommand is given.
-func ModelArgs(args []string, model string) []string {
-	if len(args) == 0 {
-		return []string{"-m", model}
-	}
-	if args[0] == "--" {
-		return args
-	}
+func isMetaFlag(arg string) bool {
+	return harness.IsModelOrMetaFlag(arg) || arg == "--wizard" ||
+		arg == "--completions" || strings.HasPrefix(arg, "--completions=")
+}
+
+// injectModelArg injects -m model immediately after `run` or `mini` (where OpenCode v2 accepts
+// `-m`/`--model`), unless an explicit model, provider, help, version or built-in meta flag is
+// given before `--`. Root interactive `opencode` and all other subcommands are returned unchanged
+// with injected=false.
+func injectModelArg(args []string, model string) ([]string, bool) {
 	insertAt := 0
-	foundPositional := false
+	foundSubcommand := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
 			break
 		}
-		if harness.IsModelOrMetaFlag(a) {
-			return args
+		if isMetaFlag(a) {
+			return args, false
 		}
 		if strings.HasPrefix(a, "-") {
 			if takesValue(a) && i+1 < len(args) {
@@ -156,34 +159,47 @@ func ModelArgs(args []string, model string) []string {
 			}
 			continue
 		}
-		if foundPositional {
-			continue
-		}
-		foundPositional = true
-		if a == "run" {
+		if !foundSubcommand {
+			if a != "run" && a != "mini" {
+				return args, false
+			}
+			foundSubcommand = true
 			insertAt = i + 1
-			continue
 		}
-		switch a {
-		// auth and plug are aliases of providers and plugin.
-		case "auth", "models", "serve", "acp", "agent", "attach", "completion", "db", "debug",
-			"export", "generate", "github", "help", "import", "mcp", "plug", "plugin", "pr",
-			"providers", "session", "stats", "uninstall", "upgrade", "web":
-			return args
-		}
+	}
+	if !foundSubcommand {
+		return args, false
 	}
 	out := make([]string, 0, len(args)+2)
 	out = append(out, args[:insertAt]...)
 	out = append(out, "-m", model)
-	return append(out, args[insertAt:]...)
+	return append(out, args[insertAt:]...), true
 }
 
-// Launch selects the configured (or persisted setup) provider/model when there are no native args, passes native args
-// unchanged, and leaves the native configuration tree untouched.
+// ModelArgs injects -m model immediately after `run` or `mini`, unless a model, provider, help,
+// version or built-in meta flag is already given. Root interactive `opencode` accepts no model flag
+// in OpenCode v2 and is returned unchanged.
+func ModelArgs(args []string, model string) []string {
+	out, _ := injectModelArg(args, model)
+	return out
+}
+
+// NativeModel returns the top-level "model" string from an opencode.json(c) document, or "".
+func NativeModel(data []byte) string {
+	var cfg map[string]any
+	if err := json.Unmarshal(harness.Strip(data, harness.Strict), &cfg); err != nil {
+		return ""
+	}
+	m, _ := cfg["model"].(string)
+	return m
+}
+
+// Launch injects -m on `run` and `mini` when no explicit override is present, verifying that the
+// configured catalogue contains the selected default alias only when injecting `-m`.
 func Launch(in harness.Input) (harness.Plan, error) {
 	alias := harness.AliasFor(in.Table, in.Selection)
-	args := ModelArgs(in.Args, "aiven/"+alias)
-	if len(args) != len(in.Args) {
+	args, injected := injectModelArg(in.Args, "aiven/"+alias)
+	if injected {
 		if in.UserHome == "" {
 			return harness.Plan{}, config.ErrNoHome
 		}

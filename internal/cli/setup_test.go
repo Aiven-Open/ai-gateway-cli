@@ -462,16 +462,21 @@ func TestSetupConfiguresNamedTool(t *testing.T) {
 		run   string
 	}{
 		{"pi", []string{"--key-stdin", "--yes", "pi"}, []string{".pi/agent/models.json"}, "pi --model aiven/claude-sonnet\n"},
-		{"opencode", []string{"opencode", "--key-stdin", "-y"}, []string{".config/opencode/opencode.json"}, "opencode -m aiven/claude-sonnet\n"},
+		{"opencode", []string{"opencode", "--key-stdin", "-y"}, []string{".config/opencode/opencode.json"}, ""},
 		{"codex", []string{"codex", "--key-stdin", "--yes"}, []string{".codex/config.toml", ".codex/aiven.config.toml"}, "codex -p aiven\n"},
 		{"omp", []string{"omp", "--key-stdin", "--yes"}, []string{".omp/agent/models.yml"}, "omp --model aiven/claude-sonnet\n"},
 	} {
 		s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
 		r := s.run(append([]string{"setup"}, tc.args...)...)
+		wantSessionLine := "aiven-ai-gateway " + tc.tool + "\n    Default model: "
+		if tc.tool == "opencode" {
+			wantSessionLine = "aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): "
+		}
 		if r.code != 0 || len(s.runner.calls) != 0 ||
 			!strings.Contains(r.stderr, "native default left as it was\n") ||
-			!strings.Contains(r.stderr, "Or start the native tool directly\n  "+tc.run) ||
-			!strings.Contains(r.stderr, "aiven-ai-gateway "+tc.tool+"\n    Default model: ") {
+			(tc.run != "" && !strings.Contains(r.stderr, "Or start the native tool directly\n  "+tc.run)) ||
+			(tc.run == "" && strings.Contains(r.stderr, "Or start the native tool directly")) ||
+			!strings.Contains(r.stderr, wantSessionLine) {
 			t.Fatalf("exit %d, stderr %q, calls %v", r.code, r.stderr, s.runner.calls)
 		}
 		for _, f := range tc.files {

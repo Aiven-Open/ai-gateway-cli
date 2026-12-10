@@ -46,9 +46,9 @@ var setupTools = map[string]struct {
 	},
 	"opencode": {
 		userConfig(opencode.Setup),
-		func(_ config.Env, t []models.Model, sel harness.ModelSelection) string {
-			return modelCommand(runtime.GOOS, "opencode -m ", opencode.ModelFor(t, sel))
-		},
+		// OpenCode v2 rejects -m/--model on the root command and reads `model` from opencode.json,
+		// so directCommand prints bare `opencode` when Aiven is the default and omits a line otherwise.
+		func(config.Env, []models.Model, harness.ModelSelection) string { return "" },
 		"opencode",
 		[]string{"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"},
 	},
@@ -778,6 +778,9 @@ func (s *setupSession) commitApproved(approved []approvedWrite) int {
 	for _, t := range s.selected {
 		if t.preflightErr == nil {
 			t.out.resolvedModel = resolvedToolModel(t.out.tool, s.env, s.table, t.plan, t.planSel)
+			if t.out.tool == "opencode" && len(t.plan.Files) > 0 {
+				t.out.nativeModel = opencode.NativeModel(t.plan.Files[0].Data)
+			}
 		}
 	}
 	prefUpdates := map[string]string{}

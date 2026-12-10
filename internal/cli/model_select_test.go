@@ -143,18 +143,19 @@ func TestSetupToLaunchPersistsChosenModelWithoutNativeDefault(t *testing.T) {
 				}
 			}
 
-			// 1. launch without args must inject aiven/deepseek-v3.2!
+			// 1. launch without args injects --model for pi/omp and leaves root interactive opencode clean.
 			if lr := s.run("launch", tc.tool); lr.code != 0 {
 				t.Fatalf("launch %s: exit %d, stderr:\n%s", tc.tool, lr.code, lr.stderr)
 			}
-			if got := s.runner.calls[0].argv; !slices.Equal(
-				got,
-				[]string{tc.tool, tc.flag, "aiven/deepseek-v3.2"},
-			) {
-				t.Fatalf("launch argv = %v, want [%s %s aiven/deepseek-v3.2]", got, tc.tool, tc.flag)
+			wantFirstArgv := []string{tc.tool, tc.flag, "aiven/deepseek-v3.2"}
+			if tc.tool == "opencode" {
+				wantFirstArgv = []string{"opencode"}
+			}
+			if got := s.runner.calls[0].argv; !slices.Equal(got, wantFirstArgv) {
+				t.Fatalf("launch argv = %v, want %v", got, wantFirstArgv)
 			}
 
-			// 1b. launch with non-model native args also injects aiven/deepseek-v3.2 (R1)!
+			// 1b. launch with non-model native args also injects aiven/deepseek-v3.2 (and after run/mini for OpenCode).
 			var extraArgs, wantExtraArgv []string
 			switch tc.tool {
 			case "pi":
@@ -199,14 +200,19 @@ func TestSetupToLaunchPersistsChosenModelWithoutNativeDefault(t *testing.T) {
 			if rr := s.run("setup", tc.tool, "--yes"); rr.code != 0 {
 				t.Fatalf("refresh setup: exit %d, stderr:\n%s", rr.code, rr.stderr)
 			}
-			if lr := s.run("launch", tc.tool); lr.code != 0 {
+			var fallbackArgs, wantFallback []string
+			if tc.tool == "opencode" {
+				fallbackArgs = []string{"launch", "opencode", "run", "hi"}
+				wantFallback = []string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"}
+			} else {
+				fallbackArgs = []string{"launch", tc.tool}
+				wantFallback = []string{tc.tool, tc.flag, "aiven/claude-sonnet"}
+			}
+			if lr := s.run(fallbackArgs...); lr.code != 0 {
 				t.Fatalf("launch fallback: exit %d, stderr:\n%s", lr.code, lr.stderr)
 			}
-			if got := s.runner.calls[4].argv; !slices.Equal(
-				got,
-				[]string{tc.tool, tc.flag, "aiven/claude-sonnet"},
-			) {
-				t.Fatalf("fallback argv = %v, want claude-sonnet", got)
+			if got := s.runner.calls[4].argv; !slices.Equal(got, wantFallback) {
+				t.Fatalf("fallback argv = %v, want %v", got, wantFallback)
 			}
 		})
 	}
@@ -255,6 +261,18 @@ func TestSetupPlainRecommendedDefaultsWithoutPresetReplacesSavedModel(t *testing
 			if got, err := config.LoadModelPref(s.fakeHome, s.env.BaseURL, tc.tool); err != nil ||
 				got != "qwen3-coder-30b" {
 				t.Errorf("saved model = %q, %v; want qwen3-coder-30b", got, err)
+			}
+			if tc.tool == "opencode" {
+				if lr := s.run("launch", "opencode", "run", "hi"); lr.code != 0 {
+					t.Fatalf("launch run: exit %d, stderr %s", lr.code, lr.stderr)
+				}
+				if got := s.runner.calls[0].argv; !slices.Equal(
+					got,
+					[]string{"opencode", "run", "-m", "aiven/qwen3-coder-30b", "hi"},
+				) {
+					t.Errorf("launch run argv = %v", got)
+				}
+				return
 			}
 			if lr := s.run("launch", tc.tool); lr.code != 0 {
 				t.Fatalf("launch: exit %d, stderr %s", lr.code, lr.stderr)
@@ -314,7 +332,12 @@ func TestSetupPlainFreshOpenWeightPresetOnLAKey(t *testing.T) {
 				}
 			case "opencode":
 				if !slices.Equal(gotProbes["/v1/chat/completions"], []string{"deepseek-v3.2"}) ||
-					!strings.Contains(r.stderr, "opencode -m aiven/deepseek-v3.2\n") {
+					!strings.Contains(
+						r.stderr,
+						"aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): deepseek-v3.2\n",
+					) ||
+					strings.Contains(r.stderr, "Default model: deepseek-v3.2") ||
+					strings.Contains(r.stderr, "opencode -m ") {
 					t.Fatalf("opencode probes=%v stderr=%s", gotProbes, r.stderr)
 				}
 			case "omp":
@@ -533,8 +556,13 @@ func TestRepeatSetupProbesPersistedLauncherModel(t *testing.T) {
 	if got := probes()["/v1/chat/completions"]; !slices.Equal(got, []string{"deepseek-v3.2"}) {
 		t.Fatalf("repeat setup probed %v, want [deepseek-v3.2]", got)
 	}
-	if !strings.Contains(r.stderr, "opencode -m aiven/deepseek-v3.2") {
-		t.Errorf("repeat setup output did not retain deepseek-v3.2:\n%s", r.stderr)
+	if !strings.Contains(
+		r.stderr,
+		"aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): deepseek-v3.2\n",
+	) ||
+		strings.Contains(r.stderr, "Default model: deepseek-v3.2") ||
+		strings.Contains(r.stderr, "opencode -m ") {
+		t.Errorf("repeat setup output did not retain deepseek-v3.2 cleanly:\n%s", r.stderr)
 	}
 }
 
@@ -567,7 +595,13 @@ func TestSetupGeminiPresetDefaultsToNeon(t *testing.T) {
 	// Beat 2: 1=Gemini; Beat 3: 2=No; Review: y=Apply.
 	s.deps.Prompter = &scriptedPrompter{answers: []string{"1", "2", "y"}}
 	r := s.run("setup", "opencode", "--key-stdin", "--plain")
-	if r.code != 0 || !strings.Contains(r.stderr, "opencode -m aiven/gemini-4-neon\n") {
+	if r.code != 0 ||
+		!strings.Contains(
+			r.stderr,
+			"aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): gemini-4-neon\n",
+		) ||
+		strings.Contains(r.stderr, "Default model: gemini-4-neon") ||
+		strings.Contains(r.stderr, "opencode -m ") {
 		t.Fatalf("exit %d, stderr:\n%s", r.code, r.stderr)
 	}
 }
@@ -695,8 +729,8 @@ func TestSetupPlainCodexDefault(t *testing.T) {
 		{"manual open-weight", "codex", keyMixedFrontier, "", "4", "2", "deepseek-v4.1-flash-1017", "", false},
 		{"existing granted", "codex", keyMixedFrontier, "claude-sonnet-5-5", "", "1", "claude-sonnet-5-5", "1) Keep current (claude-sonnet-5-5)", false},
 		{"existing ungranted", "codex", keyMixedFrontier, "gpt-retired", "", "1", "", "1) Keep unchanged (refuse setup)", true},
-		{"opencode enter", "opencode", keyMixedFrontier, "", "", "1", "", "opencode -m aiven/claude-sonnet-5-5\n", false},
-		{"opencode openai", "opencode", keyMixedFrontier, "", "2", "1", "", "opencode -m aiven/gpt-6.2-sol\n", false},
+		{"opencode enter", "opencode", keyMixedFrontier, "", "", "1", "", "aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): claude-sonnet-5-5\n", false},
+		{"opencode openai", "opencode", keyMixedFrontier, "", "2", "1", "", "aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): gpt-6.2-sol\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -749,4 +783,95 @@ func TestSetupPlainCodexDefault(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSetupOpencodeAdvertisedCommandMatchesNativeModel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("launch-only preserves non-Aiven native model and advertises run", func(t *testing.T) {
+		t.Parallel()
+		s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
+		ocPath := filepath.Join(s.fakeHome, ".config", "opencode", "opencode.json")
+		writeFile(t, ocPath, `{"model":"anthropic/native-default"}`)
+		// Beat 2: 1=Anthropic (claude-sonnet), Beat 3: 2=No (launch only), Review: y=Apply.
+		s.deps.Prompter = &scriptedPrompter{answers: []string{"1", "2", "y"}}
+		r := s.run("setup", "opencode", "--key-stdin", "--plain")
+		if r.code != 0 {
+			t.Fatalf("setup failed (exit %d):\n%s", r.code, r.stderr)
+		}
+		if !strings.Contains(r.stderr, "2) No — only via 'aiven-ai-gateway opencode run' (v2: mini)") ||
+			strings.Contains(r.stderr, "No — only via 'aiven-ai-gateway opencode'") {
+			t.Errorf("Beat 3 prompt did not scope launch-only OpenCode:\n%s", r.stderr)
+		}
+		if !strings.Contains(r.stderr, "  Run/mini model    claude-sonnet\n") ||
+			!strings.Contains(r.stderr, "  Plain opencode    anthropic/native-default\n") ||
+			strings.Contains(r.stderr, "  Default model     claude-sonnet\n") {
+			t.Errorf("Review table did not match native opencode.json model:\n%s", r.stderr)
+		}
+		if !strings.Contains(
+			r.stderr,
+			"Start a session\n  aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): claude-sonnet\n    Interactive aiven-ai-gateway opencode uses opencode.json (anthropic/native-default)\n",
+		) ||
+			strings.Contains(r.stderr, "    Default model: claude-sonnet") ||
+			strings.Contains(r.stderr, "Or start the native tool directly") {
+			t.Errorf("Start a session summary did not match native model:\n%s", r.stderr)
+		}
+		if cfg := readJSON(t, ocPath); cfg["model"] != "anthropic/native-default" {
+			t.Errorf("opencode.json model = %v, want anthropic/native-default", cfg["model"])
+		}
+		if lr := s.run("launch", "opencode"); lr.code != 0 ||
+			!slices.Equal(s.runner.calls[0].argv, []string{"opencode"}) {
+			t.Fatalf("root launch: exit %d, calls %+v, stderr %q", lr.code, s.runner.calls, lr.stderr)
+		}
+		if lr := s.run("launch", "opencode", "run", "hi"); lr.code != 0 ||
+			!slices.Equal(
+				s.runner.calls[1].argv,
+				[]string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"},
+			) {
+			t.Fatalf("run launch: exit %d, calls %+v, stderr %q", lr.code, s.runner.calls, lr.stderr)
+		}
+	})
+
+	t.Run("native default enabled advertises bare opencode with Default model", func(t *testing.T) {
+		t.Parallel()
+		s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
+		ocPath := filepath.Join(s.fakeHome, ".config", "opencode", "opencode.json")
+		// Beat 2: 1=Anthropic (claude-sonnet), Beat 3: 1=Yes (make Aiven default), Review: y=Apply.
+		s.deps.Prompter = &scriptedPrompter{answers: []string{"1", "1", "y"}}
+		r := s.run("setup", "opencode", "--key-stdin", "--plain")
+		if r.code != 0 {
+			t.Fatalf("setup failed (exit %d):\n%s", r.code, r.stderr)
+		}
+		if !strings.Contains(r.stderr, "  Default model     claude-sonnet\n") ||
+			!strings.Contains(r.stderr, "  Default provider  Aiven\n") {
+			t.Errorf("Review table missing Aiven default:\n%s", r.stderr)
+		}
+		if !strings.Contains(
+			r.stderr,
+			"Start a session\n  aiven-ai-gateway opencode\n    Default model: claude-sonnet\n",
+		) ||
+			!strings.Contains(r.stderr, "Or start the native tool directly\n  opencode\n") {
+			t.Errorf("Start a session missing bare opencode command:\n%s", r.stderr)
+		}
+		if cfg := readJSON(t, ocPath); cfg["model"] != "aiven/claude-sonnet" {
+			t.Errorf("opencode.json model = %v, want aiven/claude-sonnet", cfg["model"])
+		}
+	})
+
+	t.Run("existing matching Aiven native default advertises bare opencode", func(t *testing.T) {
+		t.Parallel()
+		s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
+		ocPath := filepath.Join(s.fakeHome, ".config", "opencode", "opencode.json")
+		writeFile(t, ocPath, `{"model":"aiven/claude-sonnet"}`)
+		r := s.run("setup", "opencode", "--key-stdin", "--yes", "--plain")
+		if r.code != 0 {
+			t.Fatalf("setup failed (exit %d):\n%s", r.code, r.stderr)
+		}
+		if !strings.Contains(
+			r.stderr,
+			"Start a session\n  aiven-ai-gateway opencode\n    Default model: claude-sonnet\n",
+		) {
+			t.Errorf("Start a session did not match existing Aiven native default:\n%s", r.stderr)
+		}
+	})
 }

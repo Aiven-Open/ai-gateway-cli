@@ -24,8 +24,7 @@ func TestOpencodeLaunchesWithGatewayProviderConfig(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
 	c := s.launched()
-	if c.name != "opencode" ||
-		!slices.Equal(c.argv, []string{"opencode", "-m", "aiven/claude-sonnet"}) {
+	if c.name != "opencode" || !slices.Equal(c.argv, []string{"opencode"}) {
 		t.Fatalf("exec %q %q", c.name, c.argv)
 	}
 	assertUnset(t, c, "OPENCODE_CONFIG", "AIVEN_AI_GATEWAY_KEY")
@@ -54,18 +53,21 @@ func TestOpencodeLaunchesWithGatewayProviderConfig(t *testing.T) {
 
 func TestOpencodeDefaultsToFirstAliasWithoutSonnet(t *testing.T) {
 	s := newSession(t, newGatewayDouble(t)).loggedIn(keyFlash)
-	s.setupAndLaunch("opencode")
-	if got := s.launched().argv; !slices.Equal(got, []string{"opencode", "-m", "aiven/claude-opus"}) {
+	s.setupAndLaunch("opencode", "run", "hi")
+	if got := s.launched().argv; !slices.Equal(
+		got,
+		[]string{"opencode", "run", "-m", "aiven/claude-opus", "hi"},
+	) {
 		t.Errorf("argv = %q", got)
 	}
 }
 
 func TestOpencodeDefaultsToProductionSonnet(t *testing.T) {
 	s := newSession(t, newGatewayDouble(t)).loggedIn(keyProduction)
-	s.setupAndLaunch("opencode")
+	s.setupAndLaunch("opencode", "run", "hi")
 	if got := s.launched().argv; !slices.Equal(
 		got,
-		[]string{"opencode", "-m", "aiven/claude-sonnet-5-5"},
+		[]string{"opencode", "run", "-m", "aiven/claude-sonnet-5-5", "hi"},
 	) {
 		t.Errorf("argv = %q", got)
 	}
@@ -80,6 +82,16 @@ func TestOpencodeForwardsArgs(t *testing.T) {
 	) {
 		t.Errorf("argv = %q, want %q", s.launched().argv, want)
 	}
+	r := s.run("launch", "opencode", "mini", "--continue")
+	if r.code != 0 || len(s.runner.calls) < 2 {
+		t.Fatalf("mini launch: exit %d, calls %d, stderr %q", r.code, len(s.runner.calls), r.stderr)
+	}
+	if want := []string{"opencode", "mini", "-m", "aiven/claude-sonnet", "--continue"}; !slices.Equal(
+		s.runner.calls[1].argv,
+		want,
+	) {
+		t.Errorf("mini argv = %q, want %q", s.runner.calls[1].argv, want)
+	}
 }
 
 func opencodePath(s *session) string {
@@ -88,14 +100,10 @@ func opencodePath(s *session) string {
 
 func TestOpencodeLeavesTheUsersDefaultAndModelChoiceAlone(t *testing.T) {
 	for _, tc := range []struct{ args, want []string }{
-		{nil, []string{"opencode", "-m", "aiven/claude-sonnet"}},
+		{nil, []string{"opencode"}},
 		{[]string{"-m", "anthropic/claude"}, []string{"opencode", "-m", "anthropic/claude"}},
-		{[]string{"--model=aiven/glm", "."}, []string{"opencode", "--model=aiven/glm", "."}},
 		{[]string{"run", "hi"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"}},
-		{[]string{"run", "--pure", "hi"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet", "--pure", "hi"}},
 		{[]string{"models"}, []string{"opencode", "models"}},
-		{[]string{"--help"}, []string{"opencode", "--help"}},
-		{[]string{"--log-level", "INFO", "models"}, []string{"opencode", "--log-level", "INFO", "models"}},
 	} {
 		s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
 		writeFile(t, opencodePath(s), `{"$schema":"./local.json","model":"anthropic/claude"}`)
