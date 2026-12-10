@@ -60,13 +60,15 @@ var (
 	}
 	openWeightMainOrder = []string{
 		"deepseek-v4.1", "deepseek-v4", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash",
-		"deepseek-v3.5", "deepseek-v3.2", "glm-5.3", "glm-5", "qwen3-coder-480b",
-		"gpt-oss-120b", "kimi-k3", "minimax-m2.5", "glm-4.7", "deepseek-v3.1", "kimi-k2.5",
-		"qwen3-235b", "devstral-2-123b",
+		"deepseek-v3.5", "deepseek-v3.2", "glm-5.4", "kimi-k3.1-pro", "glm-5.3", "glm-5",
+		"qwen4-max", "qwen3.8-max", "qwen3-coder-480b", "gpt-oss-120b", "kimi-k3",
+		"muse-spark-open", "minimax-m3", "minimax-m2.5", "inkling-2-small", "glm-4.7",
+		"deepseek-v3.1", "kimi-k2.5", "qwen3-235b", "devstral-2-123b",
 	}
 	openWeightFastOrder = []string{
-		"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "glm-4.7-flash", "qwen3-coder-30b",
-		"gpt-oss-20b", "gemma-3-27b", "nemotron-nano-3-30b",
+		"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "glm-5.3-flash", "minimax-m3.1-flash",
+		"inkling-2-mini", "hy4-flash", "glm-4.7-flash", "nemotron-lightning-3.5-30b-a3b",
+		"qwen3-coder-30b", "gpt-oss-20b", "gemma-3-27b", "nemotron-nano-3-30b",
 	}
 )
 

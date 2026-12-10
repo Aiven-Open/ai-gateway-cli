@@ -46,17 +46,30 @@ func TestInlineSetupOpenWeightCatalogs(t *testing.T) {
 			wantClaudeSlots:  "deepseek-4-1-flash-1017 - deepseek-4-1-flash-1017 deepseek-4-1-flash-1017 deepseek-4-1-flash-1017 deepseek-4-1-flash-1017",
 		},
 		{
-			name: "fireworks-non-curated-embeddings-first",
+			name: "curated-qwen4-ultramarine",
 			catalogue: `[
 				{"id":"qwen3-embedding-8b","owned_by":"Alibaba","display_name":"Qwen3 Embedding 8B"},
 				{"id":"qwen3-reranker-8b","owned_by":"Alibaba","display_name":"Qwen3 Reranker 8B"},
 				{"id":"qwen4-max","owned_by":"Alibaba","display_name":"Qwen4 Max"},
-				{"id":"ultramarine-1-flash","owned_by":"Fireworks","display_name":"Ultramarine 1 Flash"}
+				{"id":"ultramarine-1-flash","owned_by":"Paper Instruments","display_name":"Ultramarine 1 Flash"}
 			]`,
 			wantDefault:      "qwen4-max",
+			wantSingleLabels: []string{"Open-weight", "Custom model…"},
+			wantMultiLabels:  []string{"Recommended defaults", "Open-weight", "Customize per tool…"},
+			wantClaudeSlots:  "qwen4-max - qwen4-max qwen4-max qwen4-max qwen4-max",
+		},
+		{
+			name: "open-non-curated-embeddings-first",
+			catalogue: `[
+				{"id":"qwen3-embedding-8b","owned_by":"Alibaba","display_name":"Qwen3 Embedding 8B"},
+				{"id":"qwen3-reranker-8b","owned_by":"Alibaba","display_name":"Qwen3 Reranker 8B"},
+				{"id":"custom-open-chat","owned_by":"Vendor"},
+				{"id":"zeta-open-flash","owned_by":"Vendor"}
+			]`,
+			wantDefault:      "custom-open-chat",
 			wantSingleLabels: []string{"Recommended defaults", "Custom model…"},
 			wantMultiLabels:  []string{"Recommended defaults", "Customize per tool…"},
-			wantClaudeSlots:  "qwen4-max - qwen4-max qwen4-max qwen4-max qwen4-max",
+			wantClaudeSlots:  "custom-open-chat - custom-open-chat custom-open-chat custom-open-chat custom-open-chat",
 		},
 	}
 
