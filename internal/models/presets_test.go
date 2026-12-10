@@ -359,3 +359,192 @@ func TestOpenWeightPresetPrefersDatedDeepSeekFlash(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenWeightCatalogsPresetAndFallbackSelection(t *testing.T) {
+	t.Parallel()
+
+	fullOpenWeight := []string{
+		"clef",
+		"qwen3-embedding-8b",
+		"qwen3-reranker-8b",
+		"deepseek-v4.1-flash-1017",
+		"glm-5.4",
+		"glm-5.3",
+		"glm-5.3-flash",
+		"hy4-flash",
+		"inkling-2-mini",
+		"inkling-2-small",
+		"kimi-k3",
+		"kimi-k3.1-pro",
+		"minimax-m3",
+		"minimax-m3.1-flash",
+		"muse-spark-open",
+		"nemotron-lightning-3.5-30b-a3b",
+		"qwen3.8-max",
+		"qwen4-max",
+		"ultramarine-1-flash",
+	}
+
+	cases := []struct {
+		name       string
+		aliases    []string
+		wantPreset bool
+		wantMain   string
+		wantHaiku  string
+		wantFirst  string
+	}{
+		{
+			name:       "full open-weight catalog with non-chat models",
+			aliases:    fullOpenWeight,
+			wantPreset: true,
+			wantMain:   "deepseek-v4.1-flash-1017",
+			wantHaiku:  "deepseek-v4.1-flash-1017",
+			wantFirst:  "deepseek-v4.1-flash-1017",
+		},
+		{
+			name: "open-weight subset without DeepSeek picks Kimi K3.1 Pro and GLM 5.3 Flash",
+			aliases: []string{
+				"qwen3-embedding-8b",
+				"qwen3-reranker-8b",
+				"glm-5.3",
+				"glm-5.3-flash",
+				"hy4-flash",
+				"inkling-2-mini",
+				"inkling-2-small",
+				"kimi-k3",
+				"kimi-k3.1-pro",
+				"minimax-m3",
+				"minimax-m3.1-flash",
+				"muse-spark-open",
+				"nemotron-lightning-3.5-30b-a3b",
+				"qwen3.8-max",
+				"qwen4-max",
+				"ultramarine-1-flash",
+			},
+			wantPreset: true,
+			wantMain:   "kimi-k3.1-pro",
+			wantHaiku:  "glm-5.3-flash",
+			wantFirst:  "kimi-k3.1-pro",
+		},
+		{
+			name:       "flagship subset without DeepSeek prefers GLM 5.4 over Kimi K3.1 Pro and GLM 5.3",
+			aliases:    []string{"glm-5.3", "kimi-k3.1-pro", "glm-5.4"},
+			wantPreset: true,
+			wantMain:   "glm-5.4",
+			wantHaiku:  "glm-5.4",
+			wantFirst:  "glm-5.4",
+		},
+		{
+			name: "Qwen4 Max beats Qwen3.8 Max and Ultramarine is excluded from fast tier",
+			aliases: []string{
+				"qwen3-embedding-8b",
+				"qwen3-reranker-8b",
+				"qwen3.8-max",
+				"qwen4-max",
+				"ultramarine-1-flash",
+			},
+			wantPreset: true,
+			wantMain:   "qwen4-max",
+			wantHaiku:  "qwen4-max",
+			wantFirst:  "qwen4-max",
+		},
+		{
+			name:       "MiniMax M3.1 Flash outranks Inkling 2 Mini and Ultramarine",
+			aliases:    []string{"qwen4-max", "ultramarine-1-flash", "minimax-m3.1-flash", "inkling-2-mini"},
+			wantPreset: true,
+			wantMain:   "qwen4-max",
+			wantHaiku:  "minimax-m3.1-flash",
+			wantFirst:  "qwen4-max",
+		},
+		{
+			name:       "Inkling 2 Mini wins fast tier when no higher-ranked fast model is present",
+			aliases:    []string{"qwen4-max", "glm-4.7-flash", "hy4-flash", "inkling-2-mini"},
+			wantPreset: true,
+			wantMain:   "qwen4-max",
+			wantHaiku:  "inkling-2-mini",
+			wantFirst:  "qwen4-max",
+		},
+		{
+			name:       "HY4 Flash outranks GLM 4.7 Flash for fast tier",
+			aliases:    []string{"qwen4-max", "glm-4.7-flash", "hy4-flash"},
+			wantPreset: true,
+			wantMain:   "qwen4-max",
+			wantHaiku:  "hy4-flash",
+			wantFirst:  "qwen4-max",
+		},
+		{
+			name: "Nemotron Lightning 3.5 outranks Nemotron Nano 3 and Ultramarine",
+			aliases: []string{
+				"muse-spark-open",
+				"ultramarine-1-flash",
+				"nemotron-nano-3-30b",
+				"nemotron-lightning-3.5-30b-a3b",
+			},
+			wantPreset: true,
+			wantMain:   "muse-spark-open",
+			wantHaiku:  "nemotron-lightning-3.5-30b-a3b",
+			wantFirst:  "muse-spark-open",
+		},
+		{
+			name:       "MiniMax M3 outranks MiniMax M2.5 and Inkling 2 Small",
+			aliases:    []string{"inkling-2-small", "minimax-m2.5", "minimax-m3"},
+			wantPreset: true,
+			wantMain:   "minimax-m3",
+			wantHaiku:  "minimax-m3",
+			wantFirst:  "minimax-m3",
+		},
+		{
+			name: "fast-only open-weight subset skips preset and falls back to GLM 5.3 Flash",
+			aliases: []string{
+				"qwen3-embedding-8b",
+				"hy4-flash",
+				"glm-5.3-flash",
+				"minimax-m3.1-flash",
+				"inkling-2-mini",
+				"ultramarine-1-flash",
+			},
+			wantPreset: false,
+			wantFirst:  "glm-5.3-flash",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ms := modelList(tc.aliases...)
+			presets := models.Presets(ms)
+			p, ok := models.FindPreset(ms, models.PresetOpenWeight)
+			if ok != tc.wantPreset {
+				t.Fatalf("FindPreset(OpenWeight) ok = %v, want %v (presets=%+v)", ok, tc.wantPreset, presets)
+			}
+			if tc.wantPreset {
+				if len(presets) != 1 || presets[0].ID != models.PresetOpenWeight {
+					t.Fatalf("Presets = %+v, want only PresetOpenWeight", presets)
+				}
+				if p.Main != tc.wantMain || p.Haiku != tc.wantHaiku {
+					t.Errorf("OpenWeight = %+v, want main=%q haiku=%q", p, tc.wantMain, tc.wantHaiku)
+				}
+			}
+			if got := models.OpenWeightOrFirst(ms); got != tc.wantFirst {
+				t.Errorf("OpenWeightOrFirst = %q, want %q", got, tc.wantFirst)
+			}
+		})
+	}
+
+	// Verify SonnetOrFirst and CodexOrFirst delegate to OpenWeightOrFirst on pure open-weight catalogs
+	// while still preferring Anthropic/OpenAI when granted.
+	pureOpen := modelList("qwen4-max", "glm-5.3-flash")
+	if got := models.SonnetOrFirst(pureOpen); got != "qwen4-max" {
+		t.Errorf("SonnetOrFirst(pure open) = %q, want qwen4-max", got)
+	}
+	if got := models.CodexOrFirst(pureOpen); got != "qwen4-max" {
+		t.Errorf("CodexOrFirst(pure open) = %q, want qwen4-max", got)
+	}
+	mixed := modelList("qwen4-max", "claude-sonnet-5-5", "gpt-6.2-sol")
+	if got := models.SonnetOrFirst(mixed); got != "claude-sonnet-5-5" {
+		t.Errorf("SonnetOrFirst(mixed) = %q, want claude-sonnet-5-5", got)
+	}
+	if got := models.CodexOrFirst(mixed); got != "gpt-6.2-sol" {
+		t.Errorf("CodexOrFirst(mixed) = %q, want gpt-6.2-sol", got)
+	}
+}

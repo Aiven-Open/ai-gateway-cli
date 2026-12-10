@@ -117,35 +117,64 @@ func newCatalogSession(t *testing.T, g *catalogMockGateway) *session {
 }
 
 var (
-	verdaEUDottedEntries = []string{
+	dottedOpenWeightEntries = []string{
 		`{"id":"glm-5.4","object":"model","created":0,"owned_by":"Z.ai","display_name":"GLM 5.4","context_window_tokens":200000,"max_output_tokens":16384}`,
 		`{"id":"kimi-k3.1-pro","object":"model","created":0,"owned_by":"Moonshot AI","display_name":"Kimi K3.1 Pro","context_window_tokens":262144,"max_output_tokens":32768}`,
 		`{"id":"deepseek-v4.1-flash-1017","object":"model","created":0,"owned_by":"DeepSeek","display_name":"DeepSeek V4.1 Flash 1017","context_window_tokens":131072,"max_output_tokens":16384}`,
 	}
-	verdaEUHyphenatedEntries = []string{
+	hyphenatedOpenWeightEntries = []string{
 		`{"id":"glm-5-4","object":"model","created":0,"owned_by":"Z.ai","display_name":"GLM 5.4","context_window_tokens":200000,"max_output_tokens":16384}`,
 		`{"id":"kimi-k3-1-pro","object":"model","created":0,"owned_by":"Moonshot AI","display_name":"Kimi K3.1 Pro","context_window_tokens":262144,"max_output_tokens":32768}`,
 		`{"id":"deepseek-4-1-flash-1017","object":"model","created":0,"owned_by":"DeepSeek","display_name":"DeepSeek V4.1 Flash 1017","context_window_tokens":131072,"max_output_tokens":16384}`,
 	}
-	mixedVerdaFireworksEntries = append(
-		append([]string(nil), verdaEUDottedEntries...),
+	mixedOpenWeightEntries = append(
+		append([]string(nil), dottedOpenWeightEntries...),
 		`{"id":"qwen3-embedding-8b","object":"model","created":0,"owned_by":"Alibaba","display_name":"Qwen3 Embedding 8B"}`,
 		`{"id":"qwen3-reranker-8b","object":"model","created":0,"owned_by":"Alibaba","display_name":"Qwen3 Reranker 8B"}`,
 		`{"id":"kimi-k3","object":"model","created":0,"owned_by":"Moonshot AI","context_window_tokens":262144}`,
+		`{"id":"qwen3.8-max","object":"model","created":0,"owned_by":"Qwen","context_window_tokens":262144}`,
 		`{"id":"qwen4-max","object":"model","created":0,"owned_by":"Alibaba","context_window_tokens":262144}`,
-		`{"id":"muse-spark-open","object":"model","created":0,"owned_by":"Fireworks"}`,
+		`{"id":"muse-spark-open","object":"model","created":0,"owned_by":"Meta"}`,
 		`{"id":"glm-5.3","object":"model","created":0,"owned_by":"Z.ai","context_window_tokens":200000}`,
 		`{"id":"glm-5.3-flash","object":"model","created":0,"owned_by":"Z.ai","context_window_tokens":200000}`,
 		`{"id":"minimax-m3","object":"model","created":0,"owned_by":"MiniMax","context_window_tokens":200000}`,
+		`{"id":"minimax-m3.1-flash","object":"model","created":0,"owned_by":"MiniMax","context_window_tokens":1040000}`,
+		`{"id":"inkling-2-mini","object":"model","created":0,"owned_by":"Thinking Machines","context_window_tokens":1040000}`,
+		`{"id":"inkling-2-small","object":"model","created":0,"owned_by":"Thinking Machines","context_window_tokens":1040000}`,
 		`{"id":"hy4-flash","object":"model","created":0,"owned_by":"Tencent"}`,
 		`{"id":"nemotron-lightning-3.5-30b-a3b","object":"model","created":0,"owned_by":"NVIDIA"}`,
-		`{"id":"ultramarine-1-flash","object":"model","created":0,"owned_by":"Fireworks"}`,
+		`{"id":"ultramarine-1-flash","object":"model","created":0,"owned_by":"Paper Instruments"}`,
 	)
-	fireworksNonCuratedWithEmbeddings = []string{
+	curatedQwen4UltramarineEntries = []string{
 		`{"id":"qwen3-embedding-8b","object":"model","created":0,"owned_by":"Alibaba","display_name":"Qwen3 Embedding 8B"}`,
 		`{"id":"qwen3-reranker-8b","object":"model","created":0,"owned_by":"Alibaba","display_name":"Qwen3 Reranker 8B"}`,
 		`{"id":"qwen4-max","object":"model","created":0,"owned_by":"Alibaba","display_name":"Qwen4 Max","context_window_tokens":262144}`,
-		`{"id":"ultramarine-1-flash","object":"model","created":0,"owned_by":"Fireworks","display_name":"Ultramarine 1 Flash"}`,
+		`{"id":"ultramarine-1-flash","object":"model","created":0,"owned_by":"Paper Instruments","display_name":"Ultramarine 1 Flash"}`,
+	}
+	openNonCuratedWithEmbeddings = []string{
+		`{"id":"qwen3-embedding-8b","object":"model","created":0,"owned_by":"Alibaba","display_name":"Qwen3 Embedding 8B"}`,
+		`{"id":"qwen3-reranker-8b","object":"model","created":0,"owned_by":"Alibaba","display_name":"Qwen3 Reranker 8B"}`,
+		`{"id":"custom-open-chat","object":"model","created":0,"owned_by":"Vendor","context_window_tokens":262144}`,
+		`{"id":"zeta-open-flash","object":"model","created":0,"owned_by":"Vendor"}`,
+	}
+	// Synthetic 1040000 context_window_tokens on glm-5.3 / glm-5.3-flash exercises [1m] suffix propagation.
+	openWeightNoDeepSeekEntries = []string{
+		`{"id":"qwen3-embedding-8b","object":"model","created":0,"owned_by":"Alibaba"}`,
+		`{"id":"qwen3-reranker-8b","object":"model","created":0,"owned_by":"Alibaba"}`,
+		`{"id":"glm-5.3","object":"model","created":0,"owned_by":"Z.ai","context_window_tokens":1040000}`,
+		`{"id":"glm-5.3-flash","object":"model","created":0,"owned_by":"Z.ai","context_window_tokens":1040000}`,
+		`{"id":"hy4-flash","object":"model","created":0,"owned_by":"Tencent"}`,
+		`{"id":"inkling-2-mini","object":"model","created":0,"owned_by":"Thinking Machines"}`,
+		`{"id":"inkling-2-small","object":"model","created":0,"owned_by":"Thinking Machines"}`,
+		`{"id":"kimi-k3","object":"model","created":0,"owned_by":"Moonshot AI"}`,
+		`{"id":"kimi-k3.1-pro","object":"model","created":0,"owned_by":"Moonshot AI"}`,
+		`{"id":"minimax-m3","object":"model","created":0,"owned_by":"MiniMax"}`,
+		`{"id":"minimax-m3.1-flash","object":"model","created":0,"owned_by":"MiniMax"}`,
+		`{"id":"muse-spark-open","object":"model","created":0,"owned_by":"Meta"}`,
+		`{"id":"nemotron-lightning-3.5-30b-a3b","object":"model","created":0,"owned_by":"NVIDIA"}`,
+		`{"id":"qwen3.8-max","object":"model","created":0,"owned_by":"Qwen"}`,
+		`{"id":"qwen4-max","object":"model","created":0,"owned_by":"Qwen"}`,
+		`{"id":"ultramarine-1-flash","object":"model","created":0,"owned_by":"Paper Instruments"}`,
 	}
 )
 
@@ -177,8 +206,11 @@ func assertProbeInvariants(t *testing.T, probes []recordedProbe, wantModel, want
 	}
 }
 
-func assertConfiguredToolModel(t *testing.T, s *session, tool, wantModel string) {
+func assertConfiguredToolModel(t *testing.T, s *session, tool, wantModel, wantHaiku string) {
 	t.Helper()
+	if wantHaiku == "" {
+		wantHaiku = wantModel
+	}
 	switch tool {
 	case "claude":
 		cfg := readJSON(t, filepath.Join(s.fakeHome, claude.SettingsFile))
@@ -192,8 +224,12 @@ func assertConfiguredToolModel(t *testing.T, s *session, tool, wantModel string)
 			"ANTHROPIC_DEFAULT_HAIKU_MODEL",
 			"ANTHROPIC_DEFAULT_FABLE_MODEL",
 		} {
-			if got, _ := envMap[k].(string); got != wantModel {
-				t.Errorf("claude %s = %q, want %q", k, got, wantModel)
+			wantSlot := wantModel
+			if k == "ANTHROPIC_DEFAULT_HAIKU_MODEL" {
+				wantSlot = wantHaiku
+			}
+			if got, _ := envMap[k].(string); got != wantSlot {
+				t.Errorf("claude %s = %q, want %q", k, got, wantSlot)
 			}
 		}
 	case "codex":
@@ -237,39 +273,55 @@ func TestSetupOpenWeightCatalogsAcrossHarnesses(t *testing.T) {
 		entries         []string
 		geoHeader       string
 		wantDefault     string
+		wantHaiku       string
 		wantMenuFirst   string
 		wantClaudeFirst string
 	}{
 		{
-			name:            "verda-eu-dotted",
-			entries:         verdaEUDottedEntries,
+			name:            "dotted-open-weight",
+			entries:         dottedOpenWeightEntries,
 			geoHeader:       "eu",
 			wantDefault:     "deepseek-v4.1-flash-1017",
 			wantMenuFirst:   "1) Open-weight (deepseek-v4.1-flash-1017)",
 			wantClaudeFirst: "1) Recommended defaults (deepseek-v4.1-flash-1017)",
 		},
 		{
-			name:            "verda-eu-hyphenated",
-			entries:         verdaEUHyphenatedEntries,
+			name:            "hyphenated-open-weight",
+			entries:         hyphenatedOpenWeightEntries,
 			geoHeader:       "eu",
 			wantDefault:     "deepseek-4-1-flash-1017",
 			wantMenuFirst:   "1) Recommended defaults (deepseek-4-1-flash-1017)",
 			wantClaudeFirst: "1) Recommended defaults (deepseek-4-1-flash-1017)",
 		},
 		{
-			name:            "mixed-verda-fireworks-with-embeddings",
-			entries:         mixedVerdaFireworksEntries,
+			name:            "mixed-open-weight-with-embeddings",
+			entries:         mixedOpenWeightEntries,
 			geoHeader:       "eu",
 			wantDefault:     "deepseek-v4.1-flash-1017",
 			wantMenuFirst:   "1) Open-weight (deepseek-v4.1-flash-1017)",
 			wantClaudeFirst: "1) Recommended defaults (deepseek-v4.1-flash-1017)",
 		},
 		{
-			name:            "fireworks-non-curated-embeddings-first",
-			entries:         fireworksNonCuratedWithEmbeddings,
+			name:            "curated-qwen4-ultramarine",
+			entries:         curatedQwen4UltramarineEntries,
 			wantDefault:     "qwen4-max",
-			wantMenuFirst:   "1) Recommended defaults (qwen4-max)",
+			wantMenuFirst:   "1) Open-weight (qwen4-max)",
 			wantClaudeFirst: "1) Recommended defaults (qwen4-max)",
+		},
+		{
+			name:            "open-weight-no-deepseek",
+			entries:         openWeightNoDeepSeekEntries,
+			wantDefault:     "kimi-k3.1-pro",
+			wantHaiku:       "glm-5.3-flash[1m]",
+			wantMenuFirst:   "1) Open-weight (kimi-k3.1-pro)",
+			wantClaudeFirst: "1) Recommended defaults (kimi-k3.1-pro)",
+		},
+		{
+			name:            "open-non-curated-embeddings-first",
+			entries:         openNonCuratedWithEmbeddings,
+			wantDefault:     "custom-open-chat",
+			wantMenuFirst:   "1) Recommended defaults (custom-open-chat)",
+			wantClaudeFirst: "1) Recommended defaults (custom-open-chat)",
 		},
 	}
 
@@ -294,7 +346,7 @@ func TestSetupOpenWeightCatalogsAcrossHarnesses(t *testing.T) {
 						t.Errorf("Claude Review promised Claude models on open-weight key:\n%s", r.stderr)
 					}
 					assertProbeInvariants(t, gw.recordedProbes(), cat.wantDefault, expectedProbePath(tool))
-					assertConfiguredToolModel(t, s, tool, cat.wantDefault)
+					assertConfiguredToolModel(t, s, tool, cat.wantDefault, cat.wantHaiku)
 				})
 
 				t.Run(tool+"/interactive-plain", func(t *testing.T) {
@@ -322,7 +374,7 @@ func TestSetupOpenWeightCatalogsAcrossHarnesses(t *testing.T) {
 						t.Errorf("expected menu option %q in stderr:\n%s", wantFirst, r.stderr)
 					}
 					assertProbeInvariants(t, gw.recordedProbes(), cat.wantDefault, expectedProbePath(tool))
-					assertConfiguredToolModel(t, s, tool, cat.wantDefault)
+					assertConfiguredToolModel(t, s, tool, cat.wantDefault, cat.wantHaiku)
 				})
 			}
 		})
@@ -336,10 +388,12 @@ func TestSetupBareInteractiveOpenWeightCatalogs(t *testing.T) {
 		name        string
 		entries     []string
 		wantDefault string
+		wantHaiku   string
 	}{
-		{"verda-eu-dotted", verdaEUDottedEntries, "deepseek-v4.1-flash-1017"},
-		{"verda-eu-hyphenated", verdaEUHyphenatedEntries, "deepseek-4-1-flash-1017"},
-		{"fireworks-non-curated-embeddings-first", fireworksNonCuratedWithEmbeddings, "qwen4-max"},
+		{"dotted-open-weight", dottedOpenWeightEntries, "deepseek-v4.1-flash-1017", ""},
+		{"hyphenated-open-weight", hyphenatedOpenWeightEntries, "deepseek-4-1-flash-1017", ""},
+		{"open-weight-no-deepseek", openWeightNoDeepSeekEntries, "kimi-k3.1-pro", "glm-5.3-flash[1m]"},
+		{"open-non-curated-embeddings-first", openNonCuratedWithEmbeddings, "custom-open-chat", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -363,7 +417,7 @@ func TestSetupBareInteractiveOpenWeightCatalogs(t *testing.T) {
 				assertProbeInvariants(t, probes, tc.wantDefault, path)
 			}
 			for _, tool := range []string{"claude", "codex", "pi", "opencode", "omp"} {
-				assertConfiguredToolModel(t, s, tool, tc.wantDefault)
+				assertConfiguredToolModel(t, s, tool, tc.wantDefault, tc.wantHaiku)
 			}
 		})
 	}
@@ -518,7 +572,7 @@ func TestSetupInferenceGeoAndEmptyCatalogResponses(t *testing.T) {
 				// --yes does not persist a manual override; launch uses SonnetOrFirst.
 				t.Errorf("LoadModelPref = %q, %v; want empty on --yes", got, err)
 			}
-			assertConfiguredToolModel(t, s, "opencode", "deepseek-v4.1-flash-1017")
+			assertConfiguredToolModel(t, s, "opencode", "deepseek-v4.1-flash-1017", "")
 
 			mr := s.run("models")
 			if mr.code != 0 {
@@ -531,4 +585,149 @@ func TestSetupInferenceGeoAndEmptyCatalogResponses(t *testing.T) {
 			}
 		},
 	)
+}
+
+func TestModelsListsAllOpenWeightSlugsWithReviewedNamesAndGroups(t *testing.T) {
+	t.Parallel()
+
+	// Realistic /v1/models listing carrying placeholder owned_by="openai" and no display_name:
+	// every open-weight chat slug resolves to a reviewed display name and publisher group.
+	slugs := []string{
+		"deepseek-v4.1-flash-1017",
+		"glm-5.3",
+		"glm-5.3-flash",
+		"glm-5.4",
+		"hy4-flash",
+		"inkling-2-mini",
+		"inkling-2-small",
+		"kimi-k3",
+		"kimi-k3.1-pro",
+		"minimax-m3",
+		"minimax-m3.1-flash",
+		"muse-spark-open",
+		"nemotron-lightning-3.5-30b-a3b",
+		"qwen3.8-max",
+		"qwen4-max",
+		"ultramarine-1-flash",
+		"qwen3-embedding-8b",
+		"qwen3-reranker-8b",
+	}
+	entries := make([]string, len(slugs))
+	for i, id := range slugs {
+		entries[i] = `{"id":"` + id + `","object":"model","created":0,"owned_by":"openai"}`
+	}
+	gw := newCatalogMockGateway(t, catalogGatewayOpts{entries: entries, geoHeader: "eu"})
+	s := newCatalogSession(t, gw).loggedIn("sk-open-weight-placeholder-owners")
+	mr := s.run("models")
+	if mr.code != 0 {
+		t.Fatalf("models failed (exit %d):\n%s", mr.code, mr.stderr)
+	}
+	if strings.Contains(mr.stdout, models.UnknownGroup) {
+		t.Errorf("models stdout put open-weight model under %q:\n%s", models.UnknownGroup, mr.stdout)
+	}
+	sections := map[string][]string{}
+	heading := ""
+	for _, line := range strings.Split(mr.stdout, "\n") {
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "  ") {
+			if heading == "" {
+				t.Fatalf("model line %q before any publisher heading:\n%s", line, mr.stdout)
+			}
+			sections[heading] = append(sections[heading], line)
+			continue
+		}
+		heading = line
+	}
+	wantByGroup := map[string][][2]string{
+		"Alibaba": {
+			{"Qwen3 Embedding 8B", "qwen3-embedding-8b"},
+			{"Qwen3 Reranker 8B", "qwen3-reranker-8b"},
+			{"Qwen3.8 Max", "qwen3.8-max"},
+			{"Qwen4 Max", "qwen4-max"},
+		},
+		"DeepSeek": {
+			{"DeepSeek V4.1 Flash 1017", "deepseek-v4.1-flash-1017"},
+		},
+		"Meta": {
+			{"Muse Spark Open", "muse-spark-open"},
+		},
+		"MiniMax": {
+			{"MiniMax M3", "minimax-m3"},
+			{"MiniMax M3.1 Flash", "minimax-m3.1-flash"},
+		},
+		"Moonshot AI": {
+			{"Kimi K3", "kimi-k3"},
+			{"Kimi K3.1 Pro", "kimi-k3.1-pro"},
+		},
+		"NVIDIA": {
+			{"Nemotron Lightning 3.5 30B A3B", "nemotron-lightning-3.5-30b-a3b"},
+		},
+		"Paper Instruments": {
+			{"Ultramarine 1 Flash", "ultramarine-1-flash"},
+		},
+		"Tencent": {
+			{"HY4 Flash", "hy4-flash"},
+		},
+		"Thinking Machines": {
+			{"Inkling 2 Mini", "inkling-2-mini"},
+			{"Inkling 2 Small", "inkling-2-small"},
+		},
+		"Z.ai": {
+			{"GLM 5.3", "glm-5.3"},
+			{"GLM 5.3 Flash", "glm-5.3-flash"},
+			{"GLM 5.4", "glm-5.4"},
+		},
+	}
+	for group, wantEntries := range wantByGroup {
+		lines := sections[group]
+		if len(lines) != len(wantEntries) {
+			t.Errorf(
+				"group %q has %d lines %v, want %d\n%s",
+				group,
+				len(lines),
+				lines,
+				len(wantEntries),
+				mr.stdout,
+			)
+			continue
+		}
+		for i, want := range wantEntries {
+			fields := strings.Fields(lines[i])
+			gotID := fields[len(fields)-1]
+			gotName := strings.Join(fields[:len(fields)-1], " ")
+			if gotName != want[0] || gotID != want[1] {
+				t.Errorf(
+					"group %q row %d = (%q, %q), want (%q, %q)",
+					group,
+					i,
+					gotName,
+					gotID,
+					want[0],
+					want[1],
+				)
+			}
+		}
+	}
+}
+
+func TestSetupOpenWeightPresetAssignsFastTierWithoutDeepSeek(t *testing.T) {
+	t.Parallel()
+	gw := newCatalogMockGateway(t, catalogGatewayOpts{entries: openWeightNoDeepSeekEntries})
+	s := newCatalogSession(t, gw).stdin("sk-open-weight-no-ds")
+	// Bare setup: Beat 1 all tools, Beat 2 index 2 (Open-weight preset), Beat 3 no default, Review y.
+	s.deps.Prompter = &scriptedPrompter{answers: []string{"all", "2", "n", "y"}}
+	r := s.run("setup", "--key-stdin", "--plain")
+	if r.code != 0 {
+		t.Fatalf("bare setup failed (exit %d):\n%s", r.code, r.stderr)
+	}
+	cfg := readJSON(t, filepath.Join(s.fakeHome, claude.SettingsFile))
+	if got := cfg["model"]; got != "kimi-k3.1-pro" {
+		t.Errorf("claude model = %v, want kimi-k3.1-pro", got)
+	}
+	envMap, _ := cfg["env"].(map[string]any)
+	if got := envMap["ANTHROPIC_DEFAULT_HAIKU_MODEL"]; got != "glm-5.3-flash[1m]" {
+		t.Errorf("claude haiku = %v, want glm-5.3-flash[1m]", got)
+	}
 }

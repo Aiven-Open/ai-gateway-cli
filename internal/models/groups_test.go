@@ -118,6 +118,8 @@ func TestEveryReviewedIDHasAPublisherUnderThePlaceholderOwner(t *testing.T) {
 		"glm-4.7-flash",
 		"glm-5",
 		"glm-5.3",
+		"glm-5.3-flash",
+		"glm-5.4",
 		"gpt-5.4",
 		"gpt-5.5",
 		"gpt-5.6-luna",
@@ -133,12 +135,18 @@ func TestEveryReviewedIDHasAPublisherUnderThePlaceholderOwner(t *testing.T) {
 		"gpt-oss-safeguard-20b",
 		"grok-4.6",
 		"grok-4.7",
+		"hy4-flash",
+		"inkling-2-mini",
+		"inkling-2-small",
 		"kimi-k2.5",
 		"kimi-k3",
+		"kimi-k3.1-pro",
 		"magistral-small",
 		"minimax-m2",
 		"minimax-m2.1",
 		"minimax-m2.5",
+		"minimax-m3",
+		"minimax-m3.1-flash",
 		"ministral-3-14b",
 		"ministral-3-3b",
 		"ministral-3-8b",
@@ -146,6 +154,8 @@ func TestEveryReviewedIDHasAPublisherUnderThePlaceholderOwner(t *testing.T) {
 		"mistral-large-2402",
 		"mistral-pixtral-large",
 		"mixtral-8x7b",
+		"muse-spark-open",
+		"nemotron-lightning-3.5-30b-a3b",
 		"nemotron-nano-12b-v2-vl",
 		"nemotron-nano-3-30b",
 		"nemotron-nano-9b-v2",
@@ -158,8 +168,13 @@ func TestEveryReviewedIDHasAPublisherUnderThePlaceholderOwner(t *testing.T) {
 		"qwen3-32b",
 		"qwen3-coder-30b",
 		"qwen3-coder-480b",
+		"qwen3-embedding-8b",
 		"qwen3-next-80b",
+		"qwen3-reranker-8b",
 		"qwen3-vl-235b",
+		"qwen3.8-max",
+		"qwen4-max",
+		"ultramarine-1-flash",
 		"voxtral-mini-3b",
 		"voxtral-small-24b",
 	}
@@ -175,5 +190,75 @@ func TestEveryReviewedIDHasAPublisherUnderThePlaceholderOwner(t *testing.T) {
 		if g == models.UnknownGroup || g == "" {
 			t.Errorf("%s has no reviewed publisher", id)
 		}
+	}
+}
+
+func TestOpenWeightCatalogNamesAndGroups(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		id        string
+		creator   string
+		variant   string
+		wantGroup string
+		wantName  string
+	}{
+		{"deepseek-v4.1-flash-1017", "DeepSeek", "deepseek", "DeepSeek", "DeepSeek V4.1 Flash 1017"},
+		{"glm-5.3", "Z.ai", "z.ai", "Z.ai", "GLM 5.3"},
+		{"glm-5.3-flash", "Z.ai", "zai", "Z.ai", "GLM 5.3 Flash"},
+		{"glm-5.4", "Z.ai", "z-ai", "Z.ai", "GLM 5.4"},
+		{"hy4-flash", "Tencent", "tencent", "Tencent", "HY4 Flash"},
+		{
+			"inkling-2-mini",
+			"Thinking Machines",
+			"thinking machines",
+			"Thinking Machines",
+			"Inkling 2 Mini",
+		},
+		{
+			"inkling-2-small",
+			"Thinking Machines",
+			"thinking machines",
+			"Thinking Machines",
+			"Inkling 2 Small",
+		},
+		{"kimi-k3", "Moonshot AI", "moonshot", "Moonshot AI", "Kimi K3"},
+		{"kimi-k3.1-pro", "Moonshot AI", "moonshotai", "Moonshot AI", "Kimi K3.1 Pro"},
+		{"minimax-m3", "MiniMax", "minimax", "MiniMax", "MiniMax M3"},
+		{"minimax-m3.1-flash", "MiniMax", "minimax", "MiniMax", "MiniMax M3.1 Flash"},
+		{"muse-spark-open", "Meta", "meta", "Meta", "Muse Spark Open"},
+		{
+			"nemotron-lightning-3.5-30b-a3b",
+			"NVIDIA",
+			"nvidia",
+			"NVIDIA",
+			"Nemotron Lightning 3.5 30B A3B",
+		},
+		{"qwen3.8-max", "Qwen", "qwen", "Alibaba", "Qwen3.8 Max"},
+		{"qwen4-max", "Qwen", "alibaba", "Alibaba", "Qwen4 Max"},
+		{
+			"ultramarine-1-flash",
+			"Paper Instruments",
+			"paper instruments",
+			"Paper Instruments",
+			"Ultramarine 1 Flash",
+		},
+		{"qwen3-embedding-8b", "Qwen", "alibaba", "Alibaba", "Qwen3 Embedding 8B"},
+		{"qwen3-reranker-8b", "Qwen", "alibaba", "Alibaba", "Qwen3 Reranker 8B"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			t.Parallel()
+			for _, owner := range []string{"", "openai", tc.creator, tc.variant} {
+				m := models.Model{Alias: tc.id, Owner: owner}
+				if gotGroup := m.Group(); gotGroup != tc.wantGroup {
+					t.Errorf("%s (owner=%q): Group() = %q, want %q", tc.id, owner, gotGroup, tc.wantGroup)
+				}
+				if gotName := m.DisplayName(); gotName != tc.wantName {
+					t.Errorf("%s (owner=%q): DisplayName() = %q, want %q", tc.id, owner, gotName, tc.wantName)
+				}
+			}
+		})
 	}
 }

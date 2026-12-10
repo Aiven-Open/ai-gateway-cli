@@ -73,26 +73,26 @@ func TestDefaultsSkipEmbeddingAndRerankerModels(t *testing.T) {
 				"clef-flash",
 				"qwen3-embedding-8b",
 				"qwen3-reranker-8b",
-				"qwen4-max",
-				"ultramarine-1-flash",
+				"custom-open-chat",
+				"zeta-open-flash",
 			)
-			if got := models.FirstAlias(table); got != "qwen4-max" {
-				t.Errorf("FirstAlias = %q, want qwen4-max", got)
+			if got := models.FirstAlias(table); got != "custom-open-chat" {
+				t.Errorf("FirstAlias = %q, want custom-open-chat", got)
 			}
-			if got := models.SonnetOrFirst(table); got != "qwen4-max" {
-				t.Errorf("SonnetOrFirst = %q, want qwen4-max", got)
+			if got := models.SonnetOrFirst(table); got != "custom-open-chat" {
+				t.Errorf("SonnetOrFirst = %q, want custom-open-chat", got)
 			}
-			if got := models.CodexOrFirst(table); got != "qwen4-max" {
-				t.Errorf("CodexOrFirst = %q, want qwen4-max", got)
+			if got := models.CodexOrFirst(table); got != "custom-open-chat" {
+				t.Errorf("CodexOrFirst = %q, want custom-open-chat", got)
 			}
-			if got := models.OpenWeightOrFirst(table); got != "qwen4-max" {
-				t.Errorf("OpenWeightOrFirst = %q, want qwen4-max", got)
+			if got := models.OpenWeightOrFirst(table); got != "custom-open-chat" {
+				t.Errorf("OpenWeightOrFirst = %q, want custom-open-chat", got)
 			}
-			if got := models.DefaultAlias(table, "qwen"); got != "qwen4-max" {
-				t.Errorf("DefaultAlias(qwen) = %q, want qwen4-max", got)
+			if got := models.DefaultAlias(table, "custom"); got != "custom-open-chat" {
+				t.Errorf("DefaultAlias(custom) = %q, want custom-open-chat", got)
 			}
-			if got := models.FirstNotIn(table, "qwen4-max"); got != "ultramarine-1-flash" {
-				t.Errorf("FirstNotIn(qwen4-max) = %q, want ultramarine-1-flash", got)
+			if got := models.FirstNotIn(table, "custom-open-chat"); got != "zeta-open-flash" {
+				t.Errorf("FirstNotIn(custom-open-chat) = %q, want zeta-open-flash", got)
 			}
 		},
 	)
