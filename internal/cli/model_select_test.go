@@ -810,7 +810,7 @@ func TestSetupOpencodeAdvertisedCommandMatchesNativeModel(t *testing.T) {
 		}
 		if !strings.Contains(
 			r.stderr,
-			"Start a session\n  aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): claude-sonnet\n    Interactive aiven-ai-gateway opencode uses opencode.json (anthropic/native-default)\n",
+			"Start a session\n  aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): claude-sonnet\n    Interactive aiven-ai-gateway opencode uses global opencode.json (anthropic/native-default)\n",
 		) ||
 			strings.Contains(r.stderr, "    Default model: claude-sonnet") ||
 			strings.Contains(r.stderr, "Or start the native tool directly") {
@@ -858,20 +858,33 @@ func TestSetupOpencodeAdvertisedCommandMatchesNativeModel(t *testing.T) {
 		}
 	})
 
-	t.Run("existing matching Aiven native default advertises bare opencode", func(t *testing.T) {
-		t.Parallel()
-		s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
-		ocPath := filepath.Join(s.fakeHome, ".config", "opencode", "opencode.json")
-		writeFile(t, ocPath, `{"model":"aiven/claude-sonnet"}`)
-		r := s.run("setup", "opencode", "--key-stdin", "--yes", "--plain")
-		if r.code != 0 {
-			t.Fatalf("setup failed (exit %d):\n%s", r.code, r.stderr)
-		}
-		if !strings.Contains(
-			r.stderr,
-			"Start a session\n  aiven-ai-gateway opencode\n    Default model: claude-sonnet\n",
-		) {
-			t.Errorf("Start a session did not match existing Aiven native default:\n%s", r.stderr)
-		}
-	})
+	t.Run(
+		"existing matching Aiven native default with variant advertises bare opencode",
+		func(t *testing.T) {
+			t.Parallel()
+			for _, native := range []string{"aiven/claude-sonnet", "aiven/claude-sonnet#high"} {
+				s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
+				ocPath := filepath.Join(s.fakeHome, ".config", "opencode", "opencode.json")
+				writeFile(t, ocPath, `{"model":"`+native+`"}`)
+				r := s.run("setup", "opencode", "--key-stdin", "--yes", "--plain")
+				if r.code != 0 {
+					t.Fatalf("%s setup failed (exit %d):\n%s", native, r.code, r.stderr)
+				}
+				if !strings.Contains(r.stderr, "  Default model     claude-sonnet\n") ||
+					strings.Contains(r.stderr, "  Run/mini model") {
+					t.Errorf("%s Review table mismatch:\n%s", native, r.stderr)
+				}
+				if !strings.Contains(
+					r.stderr,
+					"Start a session\n  aiven-ai-gateway opencode\n    Default model: claude-sonnet\n",
+				) {
+					t.Errorf(
+						"%s Start a session did not match existing Aiven native default:\n%s",
+						native,
+						r.stderr,
+					)
+				}
+			}
+		},
+	)
 }

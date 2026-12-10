@@ -73,7 +73,16 @@ func TestLaunchAnnouncesOnlyTheCatalogueAndTheStart(t *testing.T) {
 			s := newSession(t, g).loggedIn(keyValid).configured(tool)
 			before := len(g.journal())
 			r := s.run("launch", tool)
-			if r.code != 0 || r.stdout != "" || r.stderr != launched(s.env.BaseURL, 5, productNames[tool]) {
+			wantStderr := launched(s.env.BaseURL, 5, productNames[tool])
+			if tool == "opencode" {
+				wantStderr = fmt.Sprintf(
+					"Gateway: %s\n  Retrieving available models…\n  OK 5 models available\n"+
+						"  note: interactive opencode uses its own configured model rather than -m aiven/claude-sonnet; run 'aiven-ai-gateway opencode run <message>' or set Aiven as default in setup\n"+
+						"  Starting OpenCode; the session now owns this terminal.\n",
+					s.env.BaseURL,
+				)
+			}
+			if r.code != 0 || r.stdout != "" || r.stderr != wantStderr {
 				t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 			}
 			reqs := g.journal()[before:]
@@ -224,9 +233,36 @@ func TestLaunchRejectsMissingConfiguredDefaultWithoutRefreshingMetadata(t *testi
 			s := newSession(t, newGatewayDouble(t)).configured(tool).loggedIn(keyMidContext)
 			before := configurationSnapshot(t, s.fakeHome)
 			if tool == "opencode" {
+				ocPath := filepath.Join(s.fakeHome, toolFiles["opencode"])
+				// Non-Aiven native default execs with a stderr note and ignores stale Aiven prefs on root launch,
+				// while `run`/`mini` with a stale saved Aiven preference fail before exec.
+				cfg := readJSON(t, ocPath)
+				cfg["model"] = "anthropic/native-default"
+				raw, err := json.Marshal(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, ocPath, string(raw))
+				if err := config.SaveModelPrefs(
+					s.fakeHome,
+					s.env.BaseURL,
+					map[string]string{"opencode": "glm-fast"},
+					nil,
+				); err != nil {
+					t.Fatal(err)
+				}
 				if r := s.run("launch", "opencode"); r.code != 0 || len(s.runner.calls) != 1 ||
-					!slices.Equal(s.runner.calls[0].argv, []string{"opencode"}) {
-					t.Fatalf("root launch: exit %d, calls %+v, stderr %s", r.code, s.runner.calls, r.stderr)
+					!slices.Equal(s.runner.calls[0].argv, []string{"opencode"}) ||
+					!strings.Contains(
+						r.stderr,
+						"note: interactive opencode uses your global opencode.json model (anthropic/native-default)",
+					) {
+					t.Fatalf(
+						"non-Aiven root launch: exit %d, calls %+v, stderr %s",
+						r.code,
+						s.runner.calls,
+						r.stderr,
+					)
 				}
 				for _, args := range [][]string{{"launch", "opencode", "run", "hi"}, {"launch", "opencode", "mini"}} {
 					r := s.run(args...)
@@ -235,8 +271,25 @@ func TestLaunchRejectsMissingConfiguredDefaultWithoutRefreshingMetadata(t *testi
 						t.Fatalf("%v: exit %d, calls %d: %s", args, r.code, len(s.runner.calls), r.stderr)
 					}
 				}
-				if after := configurationSnapshot(t, s.fakeHome); !reflect.DeepEqual(before, after) {
-					t.Fatal("stale configuration was silently refreshed")
+				// Stale Aiven native defaults (including #variant) fail before exec on root launch.
+				for _, stale := range []string{"aiven/retired", "aiven/retired#high"} {
+					cfg["model"] = stale
+					raw, err := json.Marshal(cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeFile(t, ocPath, string(raw))
+					r := s.run("launch", "opencode")
+					if r.code != 1 || !strings.Contains(r.stderr, "selected default is absent") ||
+						len(s.runner.calls) != 1 {
+						t.Fatalf(
+							"%s root launch: exit %d, calls %d: %s",
+							stale,
+							r.code,
+							len(s.runner.calls),
+							r.stderr,
+						)
+					}
 				}
 				return
 			}

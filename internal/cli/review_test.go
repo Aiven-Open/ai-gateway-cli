@@ -270,3 +270,22 @@ func TestReviewNamesDiscoveredClaudeModelsOnlyWhenGranted(t *testing.T) {
 		}
 	}
 }
+
+func TestOpencodeUsesAivenDefaultNormalizesVariants(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		native, resolved string
+		want             bool
+	}{
+		{"aiven/claude-sonnet", "claude-sonnet", true},
+		{"aiven/claude-sonnet#high", "claude-sonnet", true},
+		{"aiven/claude-opus#high", "claude-sonnet", false},
+		{"anthropic/claude-sonnet", "claude-sonnet", false},
+		{"", "claude-sonnet", false},
+		{"aiven/", "", false},
+	} {
+		if got := opencodeUsesAivenDefault(tc.native, tc.resolved); got != tc.want {
+			t.Errorf("opencodeUsesAivenDefault(%q, %q) = %v, want %v", tc.native, tc.resolved, got, tc.want)
+		}
+	}
+}

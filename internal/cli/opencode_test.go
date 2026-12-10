@@ -3,9 +3,12 @@
 package cli_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
@@ -20,7 +23,13 @@ func TestOpencodeLaunchesWithGatewayProviderConfig(t *testing.T) {
 	g := newGatewayDouble(t)
 	s := newSession(t, g).loggedIn(keyValid)
 	r := s.setupAndLaunch("opencode")
-	if r.code != 0 || r.stderr != launched(s.env.BaseURL, 5, "OpenCode") {
+	wantStderr := fmt.Sprintf(
+		"Gateway: %s\n  Retrieving available models…\n  OK 5 models available\n"+
+			"  note: interactive opencode uses its own configured model rather than -m aiven/claude-sonnet; run 'aiven-ai-gateway opencode run <message>' or set Aiven as default in setup\n"+
+			"  Starting OpenCode; the session now owns this terminal.\n",
+		s.env.BaseURL,
+	)
+	if r.code != 0 || r.stderr != wantStderr {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
 	c := s.launched()
@@ -99,19 +108,30 @@ func opencodePath(s *session) string {
 }
 
 func TestOpencodeLeavesTheUsersDefaultAndModelChoiceAlone(t *testing.T) {
-	for _, tc := range []struct{ args, want []string }{
-		{nil, []string{"opencode"}},
-		{[]string{"-m", "anthropic/claude"}, []string{"opencode", "-m", "anthropic/claude"}},
-		{[]string{"run", "hi"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"}},
-		{[]string{"models"}, []string{"opencode", "models"}},
+	for _, tc := range []struct {
+		args     []string
+		want     []string
+		wantWarn bool
+	}{
+		{nil, []string{"opencode"}, true},
+		{[]string{"-m", "anthropic/claude"}, []string{"opencode", "-m", "anthropic/claude"}, false},
+		{[]string{"run", "hi"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"}, false},
+		{[]string{"models"}, []string{"opencode", "models"}, false},
 	} {
 		s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
 		writeFile(t, opencodePath(s), `{"$schema":"./local.json","model":"anthropic/claude"}`)
-		if r := s.setupAndLaunch("opencode", tc.args...); r.code != 0 {
+		r := s.setupAndLaunch("opencode", tc.args...)
+		if r.code != 0 {
 			t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 		}
 		if got := s.launched().argv; !slices.Equal(got, tc.want) {
 			t.Errorf("argv = %q, want %q", got, tc.want)
+		}
+		if hasWarn := strings.Contains(
+			r.stderr,
+			"note: interactive opencode uses your global opencode.json model (anthropic/claude)",
+		); hasWarn != tc.wantWarn {
+			t.Errorf("args %q: hasWarn = %v, want %v; stderr:\n%s", tc.args, hasWarn, tc.wantWarn, r.stderr)
 		}
 		if cfg := opencodeConfig(
 			t,
@@ -120,5 +140,29 @@ func TestOpencodeLeavesTheUsersDefaultAndModelChoiceAlone(t *testing.T) {
 			cfg["$schema"] != "./local.json" {
 			t.Errorf("model %v, $schema %v", cfg["model"], cfg["$schema"])
 		}
+	}
+}
+
+func TestOpencodeRootLaunchSilentWithAivenNativeDefaultAndUsesInvokedCommand(t *testing.T) {
+	t.Parallel()
+	for _, model := range []string{"aiven/claude-sonnet", "aiven/claude-sonnet#high"} {
+		s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid).configured("opencode")
+		cfg := opencodeConfig(t, s)
+		cfg["model"] = model
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, opencodePath(s), string(raw))
+		r := s.run("launch", "opencode")
+		if r.code != 0 || r.stderr != launched(s.env.BaseURL, 5, "OpenCode") {
+			t.Fatalf("%s: exit %d, stderr %q", model, r.code, r.stderr)
+		}
+	}
+	s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid).configured("opencode")
+	s.deps.Command = "avn-aig"
+	r := s.run("launch", "opencode")
+	if r.code != 0 || !strings.Contains(r.stderr, "'avn-aig opencode run <message>'") {
+		t.Fatalf("short cmd warning: exit %d, stderr %q", r.code, r.stderr)
 	}
 }

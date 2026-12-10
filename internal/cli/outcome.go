@@ -3,11 +3,13 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
 
@@ -79,6 +81,7 @@ type targetOutcome struct {
 	selection     harness.ModelSelection
 	resolvedModel string
 	nativeModel   string
+	nativeFile    string
 	// reason explains a status other than configured or unchanged; written lists files changed with recovery notes.
 	reason  string
 	written []string
@@ -229,7 +232,10 @@ func (r *setupRun) finish() int {
 				if o.tool == "opencode" {
 					u.line(
 						indent,
-						"Interactive opencode reads model from opencode.json; opencode run and v2 mini accept -m.",
+						"Interactive opencode reads model from global "+cmp.Or(
+							o.nativeFile,
+							"opencode.json",
+						)+"; opencode run and v2 mini accept -m.",
 					)
 				}
 			}
@@ -243,7 +249,7 @@ func (r *setupRun) finish() int {
 	if len(ready) > 0 {
 		u.heading("Start a session")
 		for _, o := range ready {
-			if o.tool == "opencode" && !opencodeUsesAivenDefault(o) {
+			if o.tool == "opencode" && !opencodeUsesAivenDefault(o.nativeModel, o.resolvedModel) {
 				u.command(2, r.p.cmd+" opencode run <message>")
 				if o.resolvedModel != "" && safe(o.resolvedModel) == o.resolvedModel {
 					u.note(
@@ -251,15 +257,16 @@ func (r *setupRun) finish() int {
 						"Saved model (run, or interactive "+r.p.cmd+" opencode mini on v2): "+o.resolvedModel,
 					)
 				}
+				ocFile := cmp.Or(o.nativeFile, "opencode.json")
 				if o.nativeModel != "" && safe(o.nativeModel) == o.nativeModel {
 					u.note(
 						4,
-						"Interactive "+r.p.cmd+" opencode uses opencode.json ("+o.nativeModel+")",
+						"Interactive "+r.p.cmd+" opencode uses global "+ocFile+" ("+shownModel(o.nativeModel)+")",
 					)
 				} else {
 					u.note(
 						4,
-						"Interactive "+r.p.cmd+" opencode uses native opencode.json model selection",
+						"Interactive "+r.p.cmd+" opencode uses native global "+ocFile+" model selection",
 					)
 				}
 				continue
@@ -329,8 +336,9 @@ func (r *setupRun) finish() int {
 	return code
 }
 
-func opencodeUsesAivenDefault(o *targetOutcome) bool {
-	return o.resolvedModel != "" && o.nativeModel == "aiven/"+o.resolvedModel
+func opencodeUsesAivenDefault(nativeModel, model string) bool {
+	alias, ok := opencode.AivenModelAlias(nativeModel)
+	return ok && model != "" && alias == model
 }
 
 // directCommand is the native invocation that uses what setup wrote. With Aiven as the default the bare binary does.
@@ -344,6 +352,9 @@ func directCommand(
 	t := setupTools[tool]
 	if asDefault && t.bin != "" {
 		return t.bin
+	}
+	if t.run == nil {
+		return ""
 	}
 	return t.run(env, table, sel)
 }

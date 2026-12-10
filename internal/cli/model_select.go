@@ -1011,9 +1011,16 @@ func selectDirectInvocation(
 	}
 
 	multiDetail := "keeps your current defaults"
-	if slices.ContainsFunc(eligible, func(t *setupTarget) bool { return t.out.tool == "opencode" }) {
-		multiDetail = "keeps current defaults " +
-			"(interactive opencode uses opencode.json; run/v2 mini use Aiven)"
+	for _, t := range eligible {
+		if t.out.tool == "opencode" {
+			ocFile := "opencode.json"
+			if t.nativeFile != "" {
+				ocFile = filepath.Base(t.nativeFile)
+			}
+			multiDetail = "keeps current defaults " +
+				"(interactive opencode uses global " + ocFile + "; run/v2 mini use Aiven)"
+			break
+		}
 	}
 	opts := []option{
 		{

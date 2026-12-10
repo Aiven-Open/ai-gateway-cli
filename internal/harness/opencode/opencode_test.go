@@ -216,6 +216,8 @@ func TestLaunchAddsTheDefaultModelUnlessTheArgsChooseOne(t *testing.T) {
 		{[]string{"/tmp/project", "-m", "other/x"}, []string{"opencode", "/tmp/project", "-m", "other/x"}},
 		{[]string{"--prompt", "models"}, []string{"opencode", "--prompt", "models"}},
 		{[]string{"--prompt", "run"}, []string{"opencode", "--prompt", "run"}},
+		{[]string{"-p", "run"}, []string{"opencode", "-p", "run"}},
+		{[]string{"-p", "mini"}, []string{"opencode", "-p", "mini"}},
 		{[]string{"--standalone"}, []string{"opencode", "--standalone"}},
 		{[]string{"--server", "http://127.0.0.1:4096"}, []string{"opencode", "--server", "http://127.0.0.1:4096"}},
 		{[]string{"run"}, []string{"opencode", "run", "-m", "aiven/claude-sonnet"}},
@@ -500,9 +502,179 @@ func TestModelArgsInjectsRunAndMiniOnly(t *testing.T) {
 		{[]string{"run", "hi"}, []string{"run", "-m", "m", "hi"}},
 		{[]string{"mini", "--continue"}, []string{"mini", "-m", "m", "--continue"}},
 		{[]string{"run", "-m", "other/x", "hi"}, []string{"run", "-m", "other/x", "hi"}},
+		{[]string{"-p", "run"}, []string{"-p", "run"}},
+		{[]string{"-p", "mini"}, []string{"-p", "mini"}},
+		{[]string{"-p", "hi", "run", "do"}, []string{"-p", "hi", "run", "-m", "m", "do"}},
 	} {
 		if got := opencode.ModelArgs(tc.args, "m"); !slices.Equal(got, tc.want) {
 			t.Errorf("ModelArgs(%q) = %q, want %q", tc.args, got, tc.want)
 		}
 	}
+}
+
+func TestAivenModelAlias(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		in    string
+		alias string
+		ok    bool
+	}{
+		{"aiven/claude-sonnet", "claude-sonnet", true},
+		{"aiven/claude-sonnet#high", "claude-sonnet", true},
+		{"aiven/gpt-5.4#reasoning#x", "gpt-5.4", true},
+		{"aiven/", "", true},
+		{"aiven/#high", "", true},
+		{"anthropic/claude-sonnet", "", false},
+		{"", "", false},
+	} {
+		alias, ok := opencode.AivenModelAlias(tc.in)
+		if alias != tc.alias || ok != tc.ok {
+			t.Errorf("AivenModelAlias(%q) = (%q, %v), want (%q, %v)", tc.in, alias, ok, tc.alias, tc.ok)
+		}
+	}
+}
+
+func TestLaunchRootNativeModelWarningsAndCatalogueChecks(t *testing.T) {
+	t.Parallel()
+
+	t.Run(
+		"unset native model warns on interactive root forms and stays silent on run/mini/meta/subcommands",
+		func(t *testing.T) {
+			t.Parallel()
+			in := input(t)
+			setUp(t, in)
+			for _, args := range [][]string{
+				nil,
+				{"."},
+				{"/tmp/project"},
+				{"--continue"},
+				{"-p", "run"},
+				{"-p", "mini"},
+			} {
+				in.Args = args
+				plan, err := opencode.Launch(in)
+				if err != nil {
+					t.Fatalf("Launch(%q): %v", args, err)
+				}
+				if len(plan.Warnings) != 1 ||
+					!strings.Contains(plan.Warnings[0], "interactive opencode uses its own configured model") ||
+					!strings.Contains(plan.Warnings[0], "aiven-ai-gateway opencode run <message>") {
+					t.Errorf("Launch(%q) warnings = %q", args, plan.Warnings)
+				}
+			}
+			for _, args := range [][]string{
+				{"run", "hi"},
+				{"mini"},
+				{"--help"},
+				{"--version"},
+				{"--wizard"},
+				{"--completions", "bash"},
+				{"-m", "other/x"},
+				{"/tmp/project", "-m", "other/x"},
+				{"models"},
+				{"auth", "login"},
+				{"service", "status"},
+			} {
+				in.Args = args
+				plan, err := opencode.Launch(in)
+				if err != nil || len(plan.Warnings) != 0 {
+					t.Errorf("Launch(%q) = warnings %q, err %v; want silent success", args, plan.Warnings, err)
+				}
+			}
+		},
+	)
+
+	t.Run(
+		"non-Aiven native model warns with global filename and ignores stale Aiven preference",
+		func(t *testing.T) {
+			t.Parallel()
+			in := input(t)
+			setUp(t, in)
+			write(
+				t,
+				configPath(in),
+				`{"model":"anthropic/native-default","provider":{"aiven":{"models":{"claude-sonnet":{}}}}}`,
+			)
+			in.Selection = harness.ModelSelection{Model: "gpt-sol"} // absent from configured provider list
+			in.Command = "avn-aig"
+			plan, err := opencode.Launch(in)
+			if err != nil {
+				t.Fatalf("Launch(root): %v", err)
+			}
+			if len(plan.Warnings) != 1 ||
+				!strings.Contains(plan.Warnings[0], "global opencode.json model (anthropic/native-default)") ||
+				!strings.Contains(plan.Warnings[0], "'avn-aig opencode run <message>'") {
+				t.Errorf("warnings = %q", plan.Warnings)
+			}
+			// JSONC override reports global opencode.jsonc.
+			jsonc := filepath.Join(in.UserHome, ".config", "opencode", "opencode.jsonc")
+			write(t, jsonc, `{"model":"openai/native","provider":{"aiven":{"models":{"claude-sonnet":{}}}}}`)
+			plan, err = opencode.Launch(in)
+			if err != nil || len(plan.Warnings) != 1 ||
+				!strings.Contains(plan.Warnings[0], "global opencode.jsonc model (openai/native)") {
+				t.Errorf("jsonc Launch = warnings %q, err %v", plan.Warnings, err)
+			}
+		},
+	)
+
+	t.Run("valid Aiven native model and #variant stay silent", func(t *testing.T) {
+		t.Parallel()
+		for _, model := range []string{"aiven/claude-sonnet", "aiven/claude-sonnet#high"} {
+			in := input(t)
+			setUp(t, in)
+			write(
+				t,
+				configPath(in),
+				`{"model":"`+model+`","provider":{"aiven":{"models":{"claude-sonnet":{}}}}}`,
+			)
+			for _, args := range [][]string{nil, {"."}, {"--continue"}, {"-p", "run"}} {
+				in.Args = args
+				plan, err := opencode.Launch(in)
+				if err != nil || len(plan.Warnings) != 0 {
+					t.Errorf(
+						"%s Launch(%q) = warnings %q, err %v; want silent success",
+						model,
+						args,
+						plan.Warnings,
+						err,
+					)
+				}
+			}
+		}
+	})
+
+	t.Run(
+		"stale Aiven native default fails root launch before exec while meta/subcommands succeed",
+		func(t *testing.T) {
+			t.Parallel()
+			for _, model := range []string{"aiven/retired", "aiven/retired#high", "aiven/"} {
+				in := input(t)
+				setUp(t, in)
+				write(
+					t,
+					configPath(in),
+					`{"model":"`+model+`","provider":{"aiven":{"models":{"claude-sonnet":{}}}}}`,
+				)
+				for _, args := range [][]string{nil, {"."}, {"--continue"}, {"-p", "mini"}} {
+					in.Args = args
+					if _, err := opencode.Launch(in); err == nil ||
+						!strings.Contains(err.Error(), "selected default is absent from the configured catalogue") {
+						t.Errorf("%s Launch(%q) err = %v, want absent-catalogue error", model, args, err)
+					}
+				}
+				for _, args := range [][]string{{"--help"}, {"auth", "login"}, {"models"}} {
+					in.Args = args
+					if plan, err := opencode.Launch(in); err != nil || len(plan.Warnings) != 0 {
+						t.Errorf(
+							"%s Launch(%q) = warnings %q, err %v; want silent success",
+							model,
+							args,
+							plan.Warnings,
+							err,
+						)
+					}
+				}
+			}
+		},
+	)
 }

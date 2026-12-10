@@ -114,8 +114,9 @@ model per gateway in `~/.config/aiven/ai-gateway-models.json` (`0600`) so
 `avn-aig <tool>` injects it automatically for Pi, OMP, OpenCode `run`, and
 OpenCode v2 `mini` sessions (explicit `-- --model`/`-m` flags still override,
 ungranted persisted aliases fall back cleanly to the catalogue default, and
-interactive root `opencode` reads `model` from `opencode.json` because OpenCode
-v2 removed `-m`/`--model` on the root command).
+interactive root `opencode` reads `model` from global `opencode.json` (or `opencode.jsonc`) because OpenCode
+v2 removed `-m`/`--model` on the root command, validating `aiven/<alias>` against the configured catalogue or
+printing a stderr note when a non-Aiven or unset native model is used).
 
 Interactive `setup` offers curated presets (`Anthropic`, `OpenAI`,
 `Gemini`, `Open-weight`, filtered to models your key grants) and a
