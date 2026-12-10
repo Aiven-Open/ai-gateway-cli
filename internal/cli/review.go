@@ -259,8 +259,22 @@ func summaryRows(item pendingPreview, env config.Env, table []models.Model) []su
 	t := item.target
 	model := resolvedToolModel(t.out.tool, env, table, t.plan, t.planSel)
 	rows := []summaryRow{{label: "Default model", values: []string{shownModel(model)}}}
-	if t.out.tool == "claude" {
+	switch t.out.tool {
+	case "claude":
 		rows = claudeRows(item, env, table, model)
+	case "opencode":
+		if !opencodeUsesAivenDefault(t.out.nativeModel, model) {
+			rows = []summaryRow{{label: "Run/mini model", values: []string{shownModel(model)}}}
+			if t.out.nativeModel != "" {
+				rows = append(
+					rows,
+					summaryRow{
+						label:  "Plain opencode",
+						values: []string{shownModel(t.out.nativeModel)},
+					},
+				)
+			}
+		}
 	}
 	provider := "not changed"
 	if t.out.asDefault {

@@ -66,7 +66,7 @@ func TestListedSelectorsKeepControlsInConfigAndNativeArguments(t *testing.T) {
 
 // Public selectors remain copyable; the renderer's separate shell grid covers hostile words.
 func TestCopiedNativeCommandPassesThePublicSelectorLiterally(t *testing.T) {
-	for _, tool := range []string{"pi", "opencode"} {
+	for _, tool := range []string{"pi", "omp"} {
 		t.Run(tool, func(t *testing.T) {
 			s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
 			r := s.run("setup", tool, "--yes")
@@ -93,12 +93,11 @@ func TestCopiedNativeCommandPassesThePublicSelectorLiterally(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%q: %v", direct, err)
 			}
-			flag := map[string]string{"pi": "--model", "opencode": "-m"}[tool]
 			if got, want := strings.Split(
 				strings.TrimSuffix(string(out), "\n"),
 				"\n",
 			), []string{
-				flag,
+				"--model",
 				"aiven/claude-sonnet",
 			}; !slices.Equal(
 				got,

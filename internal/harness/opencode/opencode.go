@@ -4,6 +4,8 @@
 package opencode
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
+	"github.com/aiven-open/ai-gateway-cli/internal/redact"
 )
 
 type model struct {
@@ -111,44 +114,73 @@ func dropProvider(other string) (*harness.File, error) {
 }
 
 // reference is OpenCode's {env:NAME} and {file:PATH} substitution, which it expands in any string of its config.
-var reference = regexp.MustCompile(`^\{(?:env:[A-Za-z_][A-Za-z0-9_]*|file:[^{}\s]+)\}$`)
+var (
+	reference = regexp.MustCompile(`^\{(?:env:[A-Za-z_][A-Za-z0-9_]*|file:[^{}\s]+)\}$`)
+	keyShaped = regexp.MustCompile(redact.Token)
+)
 
 // Reference reports whether value is an OpenCode substitution, which names the variable or file holding a key.
 func Reference(_, value string) bool { return reference.MatchString(value) }
 
-// ModelFor returns the -m value for sel against table, falling back to SonnetOrFirst.
+// ModelFor returns the provider/model selector for sel against table, falling back to SonnetOrFirst.
 func ModelFor(table []models.Model, sel harness.ModelSelection) string {
 	return "aiven/" + harness.AliasFor(table, sel)
+}
+
+// AivenModelAlias parses an OpenCode "aiven/<alias>[#<variant>]" selector, returning the bare
+// gateway model alias (with any "#variant" suffix removed) and ok=true when s selects the aiven
+// provider.
+func AivenModelAlias(s string) (alias string, ok bool) {
+	rest, ok := strings.CutPrefix(s, "aiven/")
+	if !ok {
+		return "", false
+	}
+	alias, _, _ = strings.Cut(rest, "#")
+	return alias, true
 }
 
 // takesValue reports OpenCode CLI flags whose next argument is a value rather than a subcommand.
 func takesValue(flag string) bool {
 	switch flag {
-	case "--prompt", "--log-level", "--port", "--hostname", "--session", "-s",
-		"--agent", "--title", "--format", "--file", "-f", "--attach", "--variant", "--dir":
+	case "-p", "--prompt", "--log-level", "--port", "--hostname", "--session", "-s",
+		"--agent", "--title", "--format", "--file", "-f", "--attach", "--variant", "--dir",
+		"--server", "--replay-limit":
 		return true
 	}
 	return false
 }
 
-// ModelArgs injects -m model for OpenCode interactive launches (including a positional project path or
-// options such as --prompt) and `run`, unless a model, provider, help/version flag or management subcommand is given.
-func ModelArgs(args []string, model string) []string {
-	if len(args) == 0 {
-		return []string{"-m", model}
-	}
-	if args[0] == "--" {
-		return args
-	}
+func isMetaFlag(arg string) bool {
+	return harness.IsModelOrMetaFlag(arg) || arg == "--wizard" ||
+		arg == "--completions" || strings.HasPrefix(arg, "--completions=")
+}
+
+func isPathArg(arg string) bool {
+	return arg == "." || arg == ".." ||
+		strings.HasPrefix(arg, "./") || strings.HasPrefix(arg, "../") ||
+		strings.HasPrefix(arg, `.\`) || strings.HasPrefix(arg, `..\`) ||
+		strings.HasPrefix(arg, "~/") || strings.HasPrefix(arg, `~\`) ||
+		strings.ContainsAny(arg, `/\`)
+}
+
+// analyzeArgs injects -m model immediately after `run` or `mini` (where OpenCode v2 accepts
+// `-m`/`--model`), unless an explicit model, provider, help, version or built-in meta flag is
+// given before `--`. When `-m` is not injected, rootLaunch reports whether OpenCode will start an
+// interactive root session (bare, flag-only, or directory argument) using its global config model
+// rather than a meta flag or management subcommand.
+func analyzeArgs(args []string, model string) (out []string, injected bool, rootLaunch bool) {
 	insertAt := 0
-	foundPositional := false
+	foundSubcommand := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
+			if !foundSubcommand {
+				return args, false, false
+			}
 			break
 		}
-		if harness.IsModelOrMetaFlag(a) {
-			return args
+		if isMetaFlag(a) {
+			return args, false, false
 		}
 		if strings.HasPrefix(a, "-") {
 			if takesValue(a) && i+1 < len(args) {
@@ -156,55 +188,117 @@ func ModelArgs(args []string, model string) []string {
 			}
 			continue
 		}
-		if foundPositional {
-			continue
-		}
-		foundPositional = true
-		if a == "run" {
-			insertAt = i + 1
-			continue
-		}
-		switch a {
-		// auth and plug are aliases of providers and plugin.
-		case "auth", "models", "serve", "acp", "agent", "attach", "completion", "db", "debug",
-			"export", "generate", "github", "help", "import", "mcp", "plug", "plugin", "pr",
-			"providers", "session", "stats", "uninstall", "upgrade", "web":
-			return args
+		if !foundSubcommand {
+			if a == "run" || a == "mini" {
+				foundSubcommand = true
+				insertAt = i + 1
+				continue
+			}
+			if isPathArg(a) {
+				continue
+			}
+			return args, false, false
 		}
 	}
-	out := make([]string, 0, len(args)+2)
+	if !foundSubcommand {
+		return args, false, true
+	}
+	out = make([]string, 0, len(args)+2)
 	out = append(out, args[:insertAt]...)
 	out = append(out, "-m", model)
-	return append(out, args[insertAt:]...)
+	return append(out, args[insertAt:]...), true, false
 }
 
-// Launch selects the configured (or persisted setup) provider/model when there are no native args, passes native args
-// unchanged, and leaves the native configuration tree untouched.
+// ModelArgs injects -m model immediately after `run` or `mini`, unless a model, provider, help,
+// version or built-in meta flag is already given. Root interactive `opencode` accepts no model flag
+// in OpenCode v2 and is returned unchanged.
+func ModelArgs(args []string, model string) []string {
+	out, _, _ := analyzeArgs(args, model)
+	return out
+}
+
+// NativeModel returns the top-level "model" string from an opencode.json(c) document, or "".
+func NativeModel(data []byte) string {
+	var cfg map[string]any
+	if err := json.Unmarshal(harness.Strip(data, harness.Strict), &cfg); err != nil {
+		return ""
+	}
+	m, _ := cfg["model"].(string)
+	return m
+}
+
+// Launch injects -m on `run` and `mini` when no explicit override is present, verifying that the
+// configured catalogue contains the selected default alias. On interactive root launches where `-m`
+// is not injected, Launch validates any configured `aiven/<alias>` native default against the
+// configured catalogue or emits a stderr warning when OpenCode will use a non-Aiven or unset
+// native model.
 func Launch(in harness.Input) (harness.Plan, error) {
 	alias := harness.AliasFor(in.Table, in.Selection)
-	args := ModelArgs(in.Args, "aiven/"+alias)
-	if len(args) != len(in.Args) {
-		if in.UserHome == "" {
-			return harness.Plan{}, config.ErrNoHome
-		}
-		path, _, err := configPath(in.UserHome, in.ConfigHome)
-		if err != nil {
-			return harness.Plan{}, err
-		}
-		cfg, err := harness.ReadObject(path)
-		if err != nil {
-			return harness.Plan{}, err
-		}
-		providers, _ := cfg["provider"].(map[string]any)
-		p, _ := providers["aiven"].(map[string]any)
-		list, _ := p["models"].(map[string]any)
+	args, injected, rootLaunch := analyzeArgs(in.Args, "aiven/"+alias)
+	if !injected && !rootLaunch {
+		return harness.Plan{Argv: append([]string{"opencode"}, args...)}, nil
+	}
+	if in.UserHome == "" {
+		return harness.Plan{}, config.ErrNoHome
+	}
+	path, other, err := configPath(in.UserHome, in.ConfigHome)
+	if err != nil {
+		return harness.Plan{}, err
+	}
+	cfg, err := harness.ReadObject(path)
+	if err != nil {
+		return harness.Plan{}, err
+	}
+	providers, _ := cfg["provider"].(map[string]any)
+	p, _ := providers["aiven"].(map[string]any)
+	list, _ := p["models"].(map[string]any)
+	if injected {
 		if list[alias] == nil {
 			return harness.Plan{}, errors.New(
 				"selected default is absent from the configured catalogue; refresh with setup",
 			)
 		}
+		return harness.Plan{Argv: append([]string{"opencode"}, args...)}, nil
 	}
-	return harness.Plan{Argv: append([]string{"opencode"}, args...)}, nil
+	native, _ := cfg["model"].(string)
+	nativeFile := filepath.Base(path)
+	if native == "" && other != "" {
+		otherCfg, err := harness.ReadObject(other)
+		if err != nil {
+			return harness.Plan{}, err
+		}
+		if m, _ := otherCfg["model"].(string); m != "" {
+			native, nativeFile = m, filepath.Base(other)
+		}
+	}
+	var warnings []string
+	if nativeAlias, ok := AivenModelAlias(native); ok {
+		if nativeAlias == "" || list[nativeAlias] == nil {
+			return harness.Plan{}, errors.New(
+				"selected default is absent from the configured catalogue; refresh with setup",
+			)
+		}
+	} else {
+		cmd := cmp.Or(in.Command, "aiven-ai-gateway")
+		if native != "" {
+			shown := keyShaped.ReplaceAllString(native, "<redacted>")
+			warnings = append(warnings, fmt.Sprintf(
+				"note: interactive opencode uses your global %s model (%s); "+
+					"run '%s opencode run <message>' or set Aiven as default in setup to use aiven/%s",
+				nativeFile, shown, cmd, alias,
+			))
+		} else {
+			warnings = append(warnings, fmt.Sprintf(
+				"note: interactive opencode uses its own configured model rather than -m aiven/%s; "+
+					"run '%s opencode run <message>' or set Aiven as default in setup",
+				alias, cmd,
+			))
+		}
+	}
+	return harness.Plan{
+		Argv:     append([]string{"opencode"}, args...),
+		Warnings: warnings,
+	}, nil
 }
 
 // Ready checks the file reference and protocol of the existing provider. It never needs the key in the environment,

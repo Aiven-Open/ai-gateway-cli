@@ -212,10 +212,12 @@ function claude-aiven { avn-aig claude @args }
 function pi-aiven { avn-aig pi @args }
 ```
 
-When forwarding native arguments to Pi, OpenCode or OMP without a model,
-provider, help/version flag or management subcommand, `launch` still
-injects the persisted gateway default model (for OpenCode `run`, immediately
-after `run`). Pass an explicit `--model` or `-m` to override it.
+When forwarding native arguments to Pi, OMP, OpenCode `run`, or OpenCode v2
+`mini` without a model, provider, help/version or built-in meta flag or
+management subcommand, `launch` still injects the persisted gateway default
+model (for OpenCode, immediately after `run` or v2 `mini`). Pass an explicit
+`--model` or `-m` to override it. Root interactive `opencode` reads `model`
+from global `opencode.json` (or `opencode.jsonc`) when Aiven is set as the native default.
 
 ### Credential Input and Prompts
 
@@ -384,9 +386,11 @@ a literal native argument vector. Launcher flags such as `--plain` or
 and OMP, `launch` prepends `--model aiven/<alias>` unless the arguments
 already specify a model, provider, help/version flag or management
 subcommand (`update`, `install`, `remove`, `list`, `config`, `plugin`,
-`commit`, plus `uninstall` for Pi). For OpenCode, `launch` injects `-m aiven/<alias>` when starting
-interactively or immediately after `run` unless a model, provider or
-help/version flag is already present, leaving other subcommands (`models`,
+`commit`, plus `uninstall` for Pi). For OpenCode, `launch` injects `-m
+aiven/<alias>` immediately after `run` (or `mini` on OpenCode v2) unless a
+model, provider, help/version or built-in meta flag (`--wizard`,
+`--completions`) is already present, leaving root interactive `opencode` (where
+OpenCode v2 rejects `-m` and `--model` and reads `model` from global `opencode.json`/`opencode.jsonc` — validating `aiven/<alias>` against the configured catalogue or printing a stderr note when using a non-Aiven or unset native model) and other subcommands (`models`,
 `auth`, `serve`, …) untouched. In all three tools, `<alias>` is the model
 persisted by `setup` in `~/.config/aiven/ai-gateway-models.json` for that
 gateway when still granted (otherwise falling back to the catalogue
@@ -460,7 +464,9 @@ setup to apply this setting to existing Aiven configuration.
 OpenCode setup writes the Aiven provider in
 `~/.config/opencode/opencode.json`, or `opencode.jsonc` when it exists
 (`$XDG_CONFIG_HOME/opencode` when set), and updates `model` when Aiven
-becomes the native default. OpenCode reads both `opencode.json` and
+becomes the native default. Because OpenCode v2 removed `-m` and `--model`
+on the root `opencode` command, `setup` omits a direct native invocation
+when Aiven is not set as the native default. During `launch`, when injecting `-m` for `run` (and `mini` on OpenCode v2) sessions, it verifies that the configured catalogue contains the selected default; on interactive root launches (excluding meta flags and management subcommands), it validates any configured `aiven/<alias>` native default (ignoring any `#variant` suffix) against the configured catalogue and prints a stderr note when OpenCode will use a non-Aiven or unset global model. OpenCode reads both `opencode.json` and
 `opencode.jsonc`, so when setup edits `opencode.jsonc` it also removes an
 Aiven provider left in `opencode.json`. Setup and launch refuse a relative
 `XDG_CONFIG_HOME`, which OpenCode would resolve against the directory each

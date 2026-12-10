@@ -73,7 +73,16 @@ func TestLaunchAnnouncesOnlyTheCatalogueAndTheStart(t *testing.T) {
 			s := newSession(t, g).loggedIn(keyValid).configured(tool)
 			before := len(g.journal())
 			r := s.run("launch", tool)
-			if r.code != 0 || r.stdout != "" || r.stderr != launched(s.env.BaseURL, 5, productNames[tool]) {
+			wantStderr := launched(s.env.BaseURL, 5, productNames[tool])
+			if tool == "opencode" {
+				wantStderr = fmt.Sprintf(
+					"Gateway: %s\n  Retrieving available models…\n  OK 5 models available\n"+
+						"  note: interactive opencode uses its own configured model rather than -m aiven/claude-sonnet; run 'aiven-ai-gateway opencode run <message>' or set Aiven as default in setup\n"+
+						"  Starting OpenCode; the session now owns this terminal.\n",
+					s.env.BaseURL,
+				)
+			}
+			if r.code != 0 || r.stdout != "" || r.stderr != wantStderr {
 				t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 			}
 			reqs := g.journal()[before:]
@@ -223,6 +232,67 @@ func TestLaunchRejectsMissingConfiguredDefaultWithoutRefreshingMetadata(t *testi
 			t.Parallel()
 			s := newSession(t, newGatewayDouble(t)).configured(tool).loggedIn(keyMidContext)
 			before := configurationSnapshot(t, s.fakeHome)
+			if tool == "opencode" {
+				ocPath := filepath.Join(s.fakeHome, toolFiles["opencode"])
+				// Non-Aiven native default execs with a stderr note and ignores stale Aiven prefs on root launch,
+				// while `run`/`mini` with a stale saved Aiven preference fail before exec.
+				cfg := readJSON(t, ocPath)
+				cfg["model"] = "anthropic/native-default"
+				raw, err := json.Marshal(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, ocPath, string(raw))
+				if err := config.SaveModelPrefs(
+					s.fakeHome,
+					s.env.BaseURL,
+					map[string]string{"opencode": "glm-fast"},
+					nil,
+				); err != nil {
+					t.Fatal(err)
+				}
+				if r := s.run("launch", "opencode"); r.code != 0 || len(s.runner.calls) != 1 ||
+					!slices.Equal(s.runner.calls[0].argv, []string{"opencode"}) ||
+					!strings.Contains(
+						r.stderr,
+						"note: interactive opencode uses your global opencode.json model (anthropic/native-default)",
+					) {
+					t.Fatalf(
+						"non-Aiven root launch: exit %d, calls %+v, stderr %s",
+						r.code,
+						s.runner.calls,
+						r.stderr,
+					)
+				}
+				for _, args := range [][]string{{"launch", "opencode", "run", "hi"}, {"launch", "opencode", "mini"}} {
+					r := s.run(args...)
+					if r.code != 1 || !strings.Contains(r.stderr, "selected default is absent") ||
+						len(s.runner.calls) != 1 {
+						t.Fatalf("%v: exit %d, calls %d: %s", args, r.code, len(s.runner.calls), r.stderr)
+					}
+				}
+				// Stale Aiven native defaults (including #variant) fail before exec on root launch.
+				for _, stale := range []string{"aiven/retired", "aiven/retired#high"} {
+					cfg["model"] = stale
+					raw, err := json.Marshal(cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeFile(t, ocPath, string(raw))
+					r := s.run("launch", "opencode")
+					if r.code != 1 || !strings.Contains(r.stderr, "selected default is absent") ||
+						len(s.runner.calls) != 1 {
+						t.Fatalf(
+							"%s root launch: exit %d, calls %d: %s",
+							stale,
+							r.code,
+							len(s.runner.calls),
+							r.stderr,
+						)
+					}
+				}
+				return
+			}
 			r := s.run("launch", tool)
 			if r.code != 1 || !strings.Contains(r.stderr, "selected default is absent") ||
 				len(s.runner.calls) != 0 {
@@ -697,6 +767,50 @@ func TestLaunchUsesPersistedModelPrefsAndFallsBackWhenUngranted(t *testing.T) {
 				nil,
 			); err != nil {
 				t.Fatal(err)
+			}
+			if tc.tool == "opencode" {
+				if r := s.run("launch", "opencode"); r.code != 0 {
+					t.Fatalf("launch root: exit %d, stderr %q", r.code, r.stderr)
+				}
+				if got := s.runner.calls[0].argv; !slices.Equal(got, []string{"opencode"}) {
+					t.Fatalf("root argv = %v, want [opencode]", got)
+				}
+				if r := s.run("launch", "opencode", "run", "hi"); r.code != 0 {
+					t.Fatalf("launch persisted run: exit %d, stderr %q", r.code, r.stderr)
+				}
+				if got := s.runner.calls[1].argv; !slices.Equal(
+					got,
+					[]string{"opencode", "run", "-m", "aiven/glm", "hi"},
+				) {
+					t.Fatalf("run argv = %v, want [opencode run -m aiven/glm hi]", got)
+				}
+				if r := s.run("launch", "opencode", "--", "run", "-m", "aiven/gpt-sol", "hi"); r.code != 0 {
+					t.Fatalf("launch native override: exit %d, stderr %q", r.code, r.stderr)
+				}
+				if got := s.runner.calls[2].argv; !slices.Equal(
+					got,
+					[]string{"opencode", "run", "-m", "aiven/gpt-sol", "hi"},
+				) {
+					t.Fatalf("argv override = %v", got)
+				}
+				if err := config.SaveModelPrefs(
+					s.fakeHome,
+					s.env.BaseURL,
+					map[string]string{"opencode": "retired-alias"},
+					nil,
+				); err != nil {
+					t.Fatal(err)
+				}
+				if r := s.run("launch", "opencode", "run", "hi"); r.code != 0 {
+					t.Fatalf("launch fallback: exit %d, stderr %q", r.code, r.stderr)
+				}
+				if got := s.runner.calls[3].argv; !slices.Equal(
+					got,
+					[]string{"opencode", "run", "-m", "aiven/claude-sonnet", "hi"},
+				) {
+					t.Fatalf("argv fallback = %v, want claude-sonnet", got)
+				}
+				return
 			}
 			if r := s.run("launch", tc.tool); r.code != 0 {
 				t.Fatalf("launch persisted: exit %d, stderr %q", r.code, r.stderr)

@@ -205,6 +205,7 @@ func launchTable(
 			ConfigHome: env.ConfigHome,
 			Args:       args,
 			Selection:  sel,
+			Command:    deps.command(),
 		},
 	)
 	if err != nil {
@@ -261,6 +262,9 @@ func launch(plan harness.Plan, env config.Env, deps Deps, p presenter) int {
 		if !config.SameVar(name, creds.EnvVar) && !config.SameVar(name, InvokedAsVar) {
 			childEnv = append(childEnv, kv)
 		}
+	}
+	for _, w := range plan.Warnings {
+		p.ui.line(2, w)
 	}
 	p.ui.line(2, "Starting "+toolLabel(plan.Argv[0])+"; the session now owns this terminal.")
 	restoreAllVT()

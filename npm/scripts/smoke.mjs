@@ -166,8 +166,9 @@ function files(directory) {
   return readdirSync(directory, { recursive: true }).map((file) => join(directory, file))
     .filter((file) => statSync(file).isFile());
 }
-// The files each setup writes and the arguments each launch puts before the native ones; Pi, OpenCode and OMP inject
-// the gateway default model unless the forwarded native arguments already specify a model, provider or subcommand.
+// The files each setup writes and the arguments each launch puts before the native ones; Pi and OMP inject the
+// gateway default model unless native arguments already specify a model, provider or subcommand, while OpenCode
+// leaves root launches clean and injects `-m aiven/<alias>` after `run` or `mini`.
 const expected = {
   claude: {
     files: [".claude/aiven.settings.json"],
@@ -179,7 +180,7 @@ const expected = {
   },
   codex: { files: [".codex/aiven.config.toml", ".codex/config.toml"], argv: (a) => isDeepStrictEqual(a, ["-p", "aiven"]) },
   pi: { files: [".pi/agent/models.json"], argv: (a) => isDeepStrictEqual(a, ["--model", "aiven/claude-sonnet"]) },
-  opencode: { files: [".config/opencode/opencode.json"], argv: (a) => isDeepStrictEqual(a, ["-m", "aiven/claude-sonnet"]) },
+  opencode: { files: [".config/opencode/opencode.json"], argv: (a) => isDeepStrictEqual(a, []) },
   omp: { files: [".omp/agent/models.yml"], argv: (a) => isDeepStrictEqual(a, ["--model", "aiven/claude-sonnet"]) },
 };
 const launches = {};
@@ -212,6 +213,10 @@ for (const name of names) {
     launches[name] = { argv: observed.Argv.map((arg) => arg.slice(0, 40)), written };
   }
 }
+const opencodeRun = await runAsync(["launch", "opencode", "run", "hi"], "");
+assert.equal(opencodeRun.status, 23, `opencode run launch: ${opencodeRun.stderr}`);
+const observedRun = JSON.parse(opencodeRun.stdout.trim().split("\n").at(-1));
+assert.deepEqual(observedRun.Argv, ["run", "-m", "aiven/claude-sonnet", "hi"], "opencode run launch arguments");
 const modelList = await runAsync(["models"], "");
 assert.equal(modelList.status, 0, modelList.stderr);
 assert(modelList.stderr.startsWith(`Gateway: ${toolEnv.AIVEN_AI_GATEWAY_BASE_URL}\n`), "models omitted the gateway");

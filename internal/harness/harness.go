@@ -76,6 +76,8 @@ type Input struct {
 	Default bool
 	// Selection overrides the model or preset chosen during setup; zero value preserves automatic defaults.
 	Selection ModelSelection
+	// Command is the invoked launcher command name for user-facing notes (empty defaults to aiven-ai-gateway).
+	Command string
 }
 
 // File is generated harness configuration. It never carries the gateway key.
@@ -101,9 +103,10 @@ type File struct {
 
 // Plan describes either setup files or a launch argv/environment. Launch refuses plans with files.
 type Plan struct {
-	Files []File
-	Argv  []string
-	Env   []string
+	Files    []File
+	Argv     []string
+	Env      []string
+	Warnings []string
 }
 
 // IsModelOrMetaFlag reports whether arg is a model/provider override or help/version flag.

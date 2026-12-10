@@ -102,7 +102,7 @@ configuration files:
 | Claude Code | `~/.claude/aiven.settings.json` | `claude --settings ~/.claude/aiven.settings.json` (`claude --settings "%USERPROFILE%\.claude\aiven.settings.json"` on Windows) |
 | Codex | Aiven provider in `~/.codex/config.toml`, profile in `~/.codex/aiven.config.toml` | `codex -p aiven` |
 | Pi | Aiven provider in `~/.pi/agent/models.json` | `pi --model aiven/<alias>` |
-| OpenCode | Aiven provider in `~/.config/opencode/opencode.json`, or `opencode.jsonc` when it exists; `$XDG_CONFIG_HOME/opencode` when set | `opencode -m aiven/<alias>` |
+| OpenCode | Aiven provider in `~/.config/opencode/opencode.json`, or `opencode.jsonc` when it exists; `$XDG_CONFIG_HOME/opencode` when set | `opencode` (when default); `opencode run -m aiven/<alias> ...` or, on OpenCode v2, `opencode mini -m aiven/<alias>` |
 | OMP | Aiven provider in `~/.omp/agent/models.yml` (or existing `models.yaml`) | `omp --model aiven/<alias>` |
 
 Setting Aiven as the default provider during `setup` also updates Claude's
@@ -111,9 +111,12 @@ Setting Aiven as the default provider during `setup` also updates Claude's
 `modelRoles.default` in `~/.omp/agent/config.yml` (or existing
 `config.yaml`). Choosing launch-only keeps native defaults untouched; for Pi, OpenCode and OMP, `setup` persists your chosen default
 model per gateway in `~/.config/aiven/ai-gateway-models.json` (`0600`) so
-`avn-aig <tool>` uses it automatically (explicit
-`-- --model`/`-m` flags still override, and ungranted persisted aliases fall
-back cleanly to the catalogue default).
+`avn-aig <tool>` injects it automatically for Pi, OMP, OpenCode `run`, and
+OpenCode v2 `mini` sessions (explicit `-- --model`/`-m` flags still override,
+ungranted persisted aliases fall back cleanly to the catalogue default, and
+interactive root `opencode` reads `model` from global `opencode.json` (or `opencode.jsonc`) because OpenCode
+v2 removed `-m`/`--model` on the root command, validating `aiven/<alias>` against the configured catalogue or
+printing a stderr note when a non-Aiven or unset native model is used).
 
 Interactive `setup` offers curated presets (`Anthropic`, `OpenAI`,
 `Gemini`, `Open-weight`, filtered to models your key grants) and a

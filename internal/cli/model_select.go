@@ -978,14 +978,20 @@ func selectDirectInvocation(
 			t.existing.file == filepath.Join(env.UserHome, ".claude", "settings.json") {
 			yesDetail += " (fixes ungranted model)"
 		}
+		launchLabel := fmt.Sprintf("No — only via '"+p.cmd+" %s'", tool)
+		launchDetail := "keeps existing " + nativeFile + " default"
+		if tool == "opencode" {
+			launchLabel = fmt.Sprintf("No — only via '%s opencode run' (v2: mini)", p.cmd)
+			launchDetail = "keeps existing " + nativeFile + " default for interactive opencode"
+		}
 		opts := []option{
 			{
 				label:  fmt.Sprintf("Yes — make Aiven the default for %s", toolLabel(tool)),
 				detail: yesDetail,
 			},
 			{
-				label:  fmt.Sprintf("No — only via '"+p.cmd+" %s'", tool),
-				detail: "keeps existing " + nativeFile + " default",
+				label:  launchLabel,
+				detail: launchDetail,
 			},
 		}
 		pickedIdx, err := chooseDirectOption(
@@ -1004,6 +1010,18 @@ func selectDirectInvocation(
 		return "launch command only", nil
 	}
 
+	multiDetail := "keeps your current defaults"
+	for _, t := range eligible {
+		if t.out.tool == "opencode" {
+			ocFile := "opencode.json"
+			if t.nativeFile != "" {
+				ocFile = filepath.Base(t.nativeFile)
+			}
+			multiDetail = "keeps current defaults " +
+				"(interactive opencode uses global " + ocFile + "; run/v2 mini use Aiven)"
+			break
+		}
+	}
 	opts := []option{
 		{
 			label:  fmt.Sprintf("Yes — all %d tools", len(eligible)),
@@ -1011,7 +1029,7 @@ func selectDirectInvocation(
 		},
 		{
 			label:  "No — only via '" + p.cmd + " <tool>'",
-			detail: "keeps your current defaults",
+			detail: multiDetail,
 		},
 		{
 			label:  "Choose per tool…",
