@@ -357,7 +357,7 @@ func TestSetupZeroInstalledToolsExitsBeforeKeyAndNonInteractiveWithoutYesSavesNo
 		t.Parallel()
 		g := newGatewayDouble(t)
 		s := newSession(t, g)
-		s.runner.missing = []string{"pi", "opencode", "codex", "claude", "omp"}
+		s.runner.missing = []string{"pi", "opencode", "codex", "claude", "omp", "copilot"}
 		p := &scriptedPrompter{}
 		s.deps.Prompter = p
 		r := s.run("setup")

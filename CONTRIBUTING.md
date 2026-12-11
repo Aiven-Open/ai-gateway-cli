@@ -12,7 +12,7 @@ versions from [`mise.toml`](mise.toml). Install `gitleaks` (8.30 or later)
 for secret scanning, and `goreleaser` (2.18 or later) when testing snapshot
 release archives.
 
-Without `mise`, install Go 1.27.4 or later (or rely on `GOTOOLCHAIN=auto`),
+Without `mise`, install Go 1.27.5 or later (or rely on `GOTOOLCHAIN=auto`),
 Node 20 or later, `golangci-lint`, `govulncheck`, `gitleaks`, Bash, `jq`,
 `tar` and `shasum`.
 

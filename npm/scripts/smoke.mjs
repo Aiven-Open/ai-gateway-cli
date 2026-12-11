@@ -123,7 +123,7 @@ const server = createServer({ key: certificate.PrivateKey, cert: certificate.Cer
 });
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
-const names = ["claude", "codex", "pi", "opencode", "omp"];
+const names = ["claude", "codex", "copilot", "pi", "opencode", "omp"];
 for (const name of names) {
   if (isWin && name !== "codex") {
     // npm-installed tools on Windows are cmd-shim .cmd wrappers; codex exercises direct .exe handoff beside them.
@@ -166,9 +166,9 @@ function files(directory) {
   return readdirSync(directory, { recursive: true }).map((file) => join(directory, file))
     .filter((file) => statSync(file).isFile());
 }
-// The files each setup writes and the arguments each launch puts before the native ones; Pi and OMP inject the
-// gateway default model unless native arguments already specify a model, provider or subcommand, while OpenCode
-// leaves root launches clean and injects `-m aiven/<alias>` after `run` or `mini`.
+// The files each setup writes and the arguments each launch puts before the native ones; GitHub Copilot CLI, Pi
+// and OMP inject the gateway default model unless native arguments already specify a model, provider or subcommand,
+// while OpenCode leaves root launches clean and injects `-m aiven/<alias>` after `run` or `mini`.
 const expected = {
   claude: {
     files: [".claude/aiven.settings.json"],
@@ -179,6 +179,7 @@ const expected = {
     },
   },
   codex: { files: [".codex/aiven.config.toml", ".codex/config.toml"], argv: (a) => isDeepStrictEqual(a, ["-p", "aiven"]) },
+  copilot: { files: [".copilot/providers.json"], argv: (a) => isDeepStrictEqual(a, ["--model", "aiven/claude-sonnet"]) },
   pi: { files: [".pi/agent/models.json"], argv: (a) => isDeepStrictEqual(a, ["--model", "aiven/claude-sonnet"]) },
   opencode: { files: [".config/opencode/opencode.json"], argv: (a) => isDeepStrictEqual(a, []) },
   omp: { files: [".omp/agent/models.yml"], argv: (a) => isDeepStrictEqual(a, ["--model", "aiven/claude-sonnet"]) },

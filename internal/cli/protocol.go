@@ -154,7 +154,7 @@ func toolChecks(
 			return nil, notGranted(env.UserHome, path, alias, table)
 		}
 		return claudePickChecks(env.UserHome, table, sel, path, append([]string{alias}, configured...))
-	case "opencode":
+	case "opencode", "copilot":
 		model := cmp.Or(chosen, models.SonnetOrFirst(table))
 		return []probeKey{{protocol: models.ChatCompletions, model: model}}, nil
 	}

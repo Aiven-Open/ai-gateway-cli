@@ -28,6 +28,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -400,6 +401,8 @@ func (s *session) configured(tool string) *session {
 		)
 	case "codex":
 		plan, err = codex.Setup(in)
+	case "copilot":
+		plan, err = copilot.Setup(in)
 	case "pi":
 		plan, err = pi.Setup(in)
 	case "opencode":

@@ -44,6 +44,7 @@ Harnesses
   codex     Codex
   claude    Claude Code
   omp       OMP
+  copilot   GitHub Copilot CLI
 
 Output
   Help and the model list go to stdout. Prompts, progress, previews, errors and
@@ -114,7 +115,7 @@ func TestHelpListsEveryLaunchableHarness(t *testing.T) {
 	_, section, _ := strings.Cut(help.String(), "\nHarnesses\n")
 	section, _, _ = strings.Cut(section, "\n\n")
 	entries := strings.Split(section, "\n")
-	if len(entries) != 5 {
+	if len(entries) != 6 {
 		t.Fatalf("help lists %d harnesses: %q", len(entries), section)
 	}
 	for _, entry := range entries {

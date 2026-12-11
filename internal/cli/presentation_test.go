@@ -95,14 +95,14 @@ func TestSetupAnnouncesEachRequestBeforeSendingItAndSavesOnlyAfterTheProbe(t *te
 		t.Errorf("missing probe summary before preview: %q", out)
 	}
 	saveIdx := strings.Index(out, "  Saving the key…\n  OK saved to "+s.keyPath()+"\n")
-	lastPreviewIdx := strings.LastIndex(out, "\nOMP\n")
+	lastPreviewIdx := strings.LastIndex(out, "\nGitHub Copilot CLI\n")
 	if saveIdx < 0 || lastPreviewIdx < 0 || saveIdx < lastPreviewIdx {
 		t.Errorf("key saved before all previews completed: %q", out)
 	}
 	// Each configured protocol and model is checked once before saving the key.
-	for _, tool := range []string{"Pi", "OpenCode", "Codex", "Claude Code", "OMP"} {
+	for _, tool := range []string{"Pi", "OpenCode", "Codex", "Claude Code", "OMP", "GitHub Copilot CLI"} {
 		if !strings.Contains(out, "\n"+tool+"\n") ||
-			!strings.Contains(out, "\n  "+tool+strings.Repeat(" ", 13-len(tool))+"configured\n") {
+			!strings.Contains(out, "\n  "+tool+strings.Repeat(" ", 20-len(tool))+"configured\n") {
 			t.Errorf("%s was not configured and summarised: %q", tool, out)
 		}
 	}

@@ -134,15 +134,22 @@ func hasExplicitModelOrMeta(args []string) bool {
 // ModelArgs prepends flag and model when args do not already specify a model, provider, help/version flag,
 // or non-session management subcommand.
 func ModelArgs(args []string, model, flag string) []string {
+	return ModelArgsExcept(args, model, flag,
+		[]string{"update", "install", "remove", "list", "config", "plugin", "commit"})
+}
+
+// ModelArgsExcept is ModelArgs with the management subcommands that must reach the tool first.
+func ModelArgsExcept(args []string, model, flag string, management []string) []string {
 	if len(args) == 0 {
 		return []string{flag, model}
 	}
 	if args[0] == "--" || hasExplicitModelOrMeta(args) {
 		return args
 	}
-	switch args[0] {
-	case "update", "install", "remove", "list", "config", "plugin", "commit":
-		return args
+	for _, command := range management {
+		if args[0] == command {
+			return args
+		}
 	}
 	out := make([]string, 0, len(args)+2)
 	out = append(out, flag, model)
