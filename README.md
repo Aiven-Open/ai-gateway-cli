@@ -19,7 +19,7 @@ OMP against Aiven AI Gateway.
   launcher was run. Homebrew and npm both install `aiven-ai-gateway` and the
   short name `avn-aig`.
 
-- **Go module**, once a release is tagged (Go 1.27.4 or later, or default
+- **Go module**, once a release is tagged (Go 1.27.5 or later, or default
   `GOTOOLCHAIN=auto`):
 
   ```sh
