@@ -13,7 +13,7 @@ import (
 )
 
 // tableHarnesses are the verbs whose launch needs only the key and the model table.
-var tableHarnesses = []string{"codex", "pi", "opencode"}
+var tableHarnesses = []string{"codex", "copilot", "pi", "opencode"}
 
 func TestTableHarnessesFailBeforeGatewayOrWritesWhenBinaryMissing(t *testing.T) {
 	for _, h := range tableHarnesses {
@@ -162,7 +162,7 @@ func TestEachToolsKeyHelperKeepsItsGatewaysKeyAfterALoginElsewhere(t *testing.T)
 	if runtime.GOOS == "windows" {
 		t.Skip("runs the POSIX helpers through sh")
 	}
-	for _, tool := range []string{"claude", "codex", "pi", "omp", "opencode"} {
+	for _, tool := range []string{"claude", "codex", "copilot", "pi", "omp", "opencode"} {
 		t.Run(tool, func(t *testing.T) {
 			s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
 			if r := s.run("setup", tool, "--key-stdin", "--yes"); r.code != 0 {
@@ -200,6 +200,16 @@ func keyReader(t *testing.T, s *session, tool string) func() string {
 			t.Fatalf("opencode apiKey = %q", ref)
 		}
 		return func() string { return readOrEmpty(t, filepath.Join(s.fakeHome, rel)) }
+	case "copilot":
+		providers, _ := readJSON(t, filepath.Join(s.fakeHome, ".copilot", "providers.json"))["providers"].([]any)
+		var line string
+		for _, entry := range providers {
+			provider, _ := entry.(map[string]any)
+			if provider["name"] == "aiven" {
+				line, _ = provider["apiKeyCommand"].(string)
+			}
+		}
+		name, args = "/bin/sh", []string{"-c", line}
 	default:
 		var line string
 		switch tool {

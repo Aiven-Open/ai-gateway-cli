@@ -16,6 +16,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -97,6 +98,8 @@ func launchCommand(ctx context.Context, args []string, env config.Env, deps Deps
 		return launchClaude(ctx, native, env, deps, p)
 	case "codex":
 		return launchCodex(ctx, native, env, deps, p)
+	case "copilot":
+		return launchCopilot(ctx, native, env, deps, p)
 	case "pi":
 		return launchPi(ctx, native, env, deps, p)
 	case "opencode":
@@ -132,6 +135,16 @@ func launchClaude(ctx context.Context, args []string, env config.Env, deps Deps,
 
 func launchCodex(ctx context.Context, args []string, env config.Env, deps Deps, p presenter) int {
 	return launchTable(ctx, "codex", args, env, deps, p, codex.Ready, codex.Launch)
+}
+
+func launchCopilot(
+	ctx context.Context,
+	args []string,
+	env config.Env,
+	deps Deps,
+	p presenter,
+) int {
+	return launchTable(ctx, "copilot", args, env, deps, p, copilot.Ready, copilot.Launch)
 }
 
 func launchPi(ctx context.Context, args []string, env config.Env, deps Deps, p presenter) int {
@@ -188,7 +201,7 @@ func launchTable(
 		return code
 	}
 	var sel harness.ModelSelection
-	if bin == "pi" || bin == "opencode" || bin == "omp" {
+	if bin == "pi" || bin == "opencode" || bin == "omp" || bin == "copilot" {
 		alias, err := config.LoadModelPref(env.UserHome, env.BaseURL, bin)
 		if err != nil {
 			return fail(deps, err.Error())

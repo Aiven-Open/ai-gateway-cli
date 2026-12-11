@@ -2,8 +2,8 @@
 
 # aiven-ai-gateway
 
-Configure and launch Claude Code, Codex, Pi, OpenCode or OMP against Aiven
-AI Gateway.
+Configure and launch Claude Code, Codex, GitHub Copilot CLI, Pi, OpenCode or
+OMP against Aiven AI Gateway.
 
 ## Install
 
@@ -46,6 +46,7 @@ use, configure it once, then launch sessions:
 avn-aig setup claude
 avn-aig claude
 avn-aig codex resume
+avn-aig copilot
 avn-aig pi --model aiven/claude-sonnet
 avn-aig models
 ```
@@ -60,8 +61,8 @@ Arrow keys or `j`/`k` move, `Space` toggles (`a` toggles all), `/` filters,
 or file. When no supported harness is found on `PATH`, bare `setup` prints
 install hints and `avn-aig login` without asking for a key. Bare
 `launch` opens a single-select list of installed harnesses. Without a
-terminal, pass the harness name (`claude`, `codex`, `pi`, `opencode` or
-`omp`).
+terminal, pass the harness name (`claude`, `codex`, `copilot`, `pi`, `opencode`
+or `omp`).
 
 Pass `--plain` on `setup` or `launch`, or set a nonempty `NO_COLOR` or
 `TERM=dumb`, to use numbered line prompts without colour, spinners or cursor
@@ -101,29 +102,33 @@ configuration files:
 | --- | --- | --- |
 | Claude Code | `~/.claude/aiven.settings.json` | `claude --settings ~/.claude/aiven.settings.json` (`claude --settings "%USERPROFILE%\.claude\aiven.settings.json"` on Windows) |
 | Codex | Aiven provider in `~/.codex/config.toml`, profile in `~/.codex/aiven.config.toml` | `codex -p aiven` |
+| GitHub Copilot CLI | Aiven provider and model catalogue in `~/.copilot/providers.json` | `copilot --model aiven/<alias>` |
 | Pi | Aiven provider in `~/.pi/agent/models.json` | `pi --model aiven/<alias>` |
 | OpenCode | Aiven provider in `~/.config/opencode/opencode.json`, or `opencode.jsonc` when it exists; `$XDG_CONFIG_HOME/opencode` when set | `opencode` (when default); `opencode run -m aiven/<alias> ...` or, on OpenCode v2, `opencode mini -m aiven/<alias>` |
 | OMP | Aiven provider in `~/.omp/agent/models.yml` (or existing `models.yaml`) | `omp --model aiven/<alias>` |
 
 Setting Aiven as the default provider during `setup` also updates Claude's
-`~/.claude/settings.json`, Codex's top-level model/provider, Pi's
-`~/.pi/agent/settings.json`, OpenCode's `model`, or OMP's
-`modelRoles.default` in `~/.omp/agent/config.yml` (or existing
-`config.yaml`). Choosing launch-only keeps native defaults untouched; for Pi, OpenCode and OMP, `setup` persists your chosen default
+`~/.claude/settings.json`, Codex's top-level model/provider, GitHub Copilot
+CLI's `~/.copilot/settings.json`, Pi's `~/.pi/agent/settings.json`, OpenCode's
+`model`, or OMP's `modelRoles.default` in `~/.omp/agent/config.yml` (or existing
+`config.yaml`). Choosing launch-only keeps native defaults untouched; for
+GitHub Copilot CLI, Pi, OpenCode and OMP, `setup` persists your chosen default
 model per gateway in `~/.config/aiven/ai-gateway-models.json` (`0600`) so
-`avn-aig <tool>` injects it automatically for Pi, OMP, OpenCode `run`, and
-OpenCode v2 `mini` sessions (explicit `-- --model`/`-m` flags still override,
-ungranted persisted aliases fall back cleanly to the catalogue default, and
-interactive root `opencode` reads `model` from global `opencode.json` (or `opencode.jsonc`) because OpenCode
-v2 removed `-m`/`--model` on the root command, validating `aiven/<alias>` against the configured catalogue or
-printing a stderr note when a non-Aiven or unset native model is used).
+`avn-aig <tool>` injects it automatically for GitHub Copilot CLI, Pi, OMP,
+OpenCode `run`, and OpenCode v2 `mini` sessions (explicit `-- --model`/`-m`
+flags still override, ungranted persisted aliases fall back cleanly to the
+catalogue default, and interactive root `opencode` reads `model` from global
+`opencode.json` (or `opencode.jsonc`) because OpenCode v2 removed
+`-m`/`--model` on the root command, validating `aiven/<alias>` against the
+configured catalogue or printing a stderr note when a non-Aiven or unset native
+model is used).
 
 Interactive `setup` offers curated presets (`Anthropic`, `OpenAI`,
 `Gemini`, `Open-weight`, filtered to models your key grants) and a
 searchable `Custom model…` picker; fresh Codex setup highlights `OpenAI`
 when the OpenAI preset is available (and uses the first choice when no
-preset matches). When no preset matches, Codex, Pi, OpenCode and OMP offer
-`Recommended defaults`, the catalogue's default model, before `Custom model…`.
+preset matches). When no preset matches, Codex, GitHub Copilot CLI, Pi,
+OpenCode and OMP offer `Recommended defaults`, the catalogue's default model, before `Custom model…`.
 Claude Code instead offers `Recommended defaults`
 and `Choose models`, plus `Keep current` when the key grants the configured model.
 `Choose models` takes any granted Claude models plus up to five models from
@@ -163,8 +168,9 @@ one configuration change is approved.
   with a regular file.
 - **Custom config-directory variables are refused:** `CODEX_HOME`,
   `PI_CODING_AGENT_DIR`, `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR`,
-  `CLAUDE_CONFIG_DIR`, `OMP_PROFILE`, `PI_PROFILE`, `PI_CONFIG_DIR` and
-  relative `XDG_CONFIG_HOME` values are rejected; configure redirected
+  `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `COPILOT_PROVIDERS_CONFIG`,
+  `COPILOT_PROVIDER_BASE_URL`, `OMP_PROFILE`, `PI_PROFILE`, `PI_CONFIG_DIR`
+  and relative `XDG_CONFIG_HOME` values are rejected; configure redirected
   installations manually.
 - **Pi `auth.json` overrides the key helper:** if `~/.pi/agent/auth.json`
   holds an `aiven` credential, `setup` and `launch` refuse until you remove

@@ -377,6 +377,36 @@ func TestCollapseYAMLModelsTouchesOnlyTheGatewayProvidersList(t *testing.T) {
 	}
 }
 
+func TestCollapseModelsKeepsCopilotUserModels(t *testing.T) {
+	text := string(harness.JSON(map[string]any{
+		"providers": []any{
+			map[string]any{"name": "local", "type": "openai", "baseUrl": "http://localhost/v1"},
+			map[string]any{"name": "aiven", "type": "openai", "baseUrl": "https://gateway/v1"},
+		},
+		"models": []any{
+			map[string]any{"id": "local/one", "provider": "local"},
+			map[string]any{"id": "aiven-one", "provider": "aiven"},
+			map[string]any{"id": "local/two", "provider": "local"},
+			map[string]any{"id": "aiven-two", "provider": "aiven"},
+		},
+	}))
+	block, got := collapseModels(text, "[AIVEN]")
+	for _, want := range []string{`"id": "local/one"`, `"id": "local/two"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("collapsed models lost user model %s:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"aiven-one", "aiven-two"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("collapsed models kept Aiven model %s:\n%s", unwanted, got)
+		}
+	}
+	if strings.Count(got, "    [AIVEN]\n") != 1 || !strings.Contains(block, `"id": "aiven-one"`) ||
+		!strings.Contains(block, `"id": "local/two"`) {
+		t.Errorf("block %q, collapsed %s", block, got)
+	}
+}
+
 func TestShownSummarisesAnUnchangedYAMLModelListOnBothSides(t *testing.T) {
 	const list = "    models:\n    - id: glm-5\n      name: GLM 5\n"
 	before := "providers:\n  aiven:\n    baseUrl: https://old.invalid/v1\n" + list

@@ -17,6 +17,7 @@ import (
 var toolLabels = map[string]string{
 	"claude":   "Claude Code",
 	"codex":    "Codex",
+	"copilot":  "GitHub Copilot CLI",
 	"pi":       "Pi",
 	"opencode": "OpenCode",
 	"omp":      "OMP",

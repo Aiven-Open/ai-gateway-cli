@@ -14,6 +14,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -53,7 +54,7 @@ var launcherForms = func() []*regexp.Regexp {
 	var forms []*regexp.Regexp
 	helpers := []string{
 		pi.APIKey(origin), omp.APIKey(origin), opencode.APIKey(origin),
-		claude.APIKeyHelper(origin), args[len(args)-1],
+		copilot.APIKey(origin), claude.APIKeyHelper(origin), args[len(args)-1],
 	}
 	for _, v := range helpers {
 		quoted := strings.ReplaceAll(
@@ -129,6 +130,87 @@ func collapseModels(text, summary string) (string, string) {
 				}
 			}
 		}
+	}
+	return collapseTopLevelModels(text, summary)
+}
+
+// collapseTopLevelModels replaces Copilot providers.json's Aiven model entries with summary while keeping the user's
+// other provider models in full. It only handles the layout harness.JSON writes.
+func collapseTopLevelModels(text, summary string) (string, string) {
+	lines := strings.SplitAfter(text, "\n")
+	for i, l := range lines {
+		if strings.TrimSuffix(l, "\n") != `  "models": [` {
+			continue
+		}
+		end := -1
+		for k := i + 1; k < len(lines); k++ {
+			switch strings.TrimSuffix(lines[k], "\n") {
+			case "  ]", "  ],":
+				end = k
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			continue
+		}
+		type entry struct {
+			start, end int
+			aiven      bool
+		}
+		var entries []entry
+		for k := i + 1; k < end; {
+			if strings.TrimSuffix(lines[k], "\n") != "    {" {
+				return "", text
+			}
+			close := -1
+			for j := k + 1; j < end; j++ {
+				switch strings.TrimSuffix(lines[j], "\n") {
+				case "    }", "    },":
+					close = j
+				}
+				if close >= 0 {
+					break
+				}
+			}
+			if close < 0 {
+				return "", text
+			}
+			aiven := false
+			for j := k; j <= close; j++ {
+				switch strings.TrimSpace(lines[j]) {
+				case `"provider": "aiven",`, `"provider": "aiven"`:
+					aiven = true
+				}
+			}
+			entries = append(entries, entry{k, close, aiven})
+			k = close + 1
+		}
+		hasAiven := false
+		for _, e := range entries {
+			hasAiven = hasAiven || e.aiven
+		}
+		if !hasAiven {
+			return "", text
+		}
+		var b strings.Builder
+		b.WriteString(strings.Join(lines[:i+1], ""))
+		var kept []string
+		for _, e := range entries {
+			if !e.aiven {
+				kept = append(kept, strings.Join(lines[e.start:e.end+1], ""))
+			}
+		}
+		for index, chunk := range kept {
+			if index == len(kept)-1 {
+				chunk = strings.TrimSuffix(chunk, ",\n") + "\n"
+			}
+			b.WriteString(chunk)
+		}
+		b.WriteString("    " + summary + "\n")
+		b.WriteString(strings.Join(lines[end:], ""))
+		return strings.Join(lines[i:end+1], ""), b.String()
 	}
 	return "", text
 }
