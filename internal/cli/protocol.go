@@ -20,6 +20,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
 
@@ -157,6 +158,23 @@ func toolChecks(
 	case "opencode":
 		model := cmp.Or(chosen, models.SonnetOrFirst(table))
 		return []probeKey{{protocol: models.ChatCompletions, model: model}}, nil
+	case "hermes":
+		checks := []probeKey{{
+			protocol: models.ChatCompletions,
+			model:    cmp.Or(chosen, models.SonnetOrFirst(table)),
+		}}
+		// A config that already starts on Aiven keeps its own default model, which the new key must still grant.
+		for _, f := range plan.Files {
+			alias := hermes.Retained(f.Data)
+			if alias == "" || alias == checks[0].model {
+				continue
+			}
+			if _, granted := models.Find(table, alias); !granted {
+				return nil, notGranted(env.UserHome, f.Path, alias, table)
+			}
+			checks = append(checks, probeKey{protocol: models.ChatCompletions, model: alias})
+		}
+		return checks, nil
 	}
 	return nil, fmt.Errorf("unresolved configured protocols for %s", tool)
 }

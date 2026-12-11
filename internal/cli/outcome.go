@@ -9,6 +9,7 @@ import (
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
@@ -20,6 +21,7 @@ var toolLabels = map[string]string{
 	"pi":       "Pi",
 	"opencode": "OpenCode",
 	"omp":      "OMP",
+	"hermes":   "Hermes",
 }
 
 func toolLabel(tool string) string {
@@ -229,6 +231,13 @@ func (r *setupRun) finish() int {
 				}
 			} else {
 				u.line(indent, "native default left as it was")
+				if o.tool == "hermes" && hermes.Unselected(r.env.UserHome) {
+					u.line(
+						indent,
+						"Hermes has no default provider yet, so it may not chat: "+
+							"make Aiven the default, or run `hermes setup` first.",
+					)
+				}
 				if o.tool == "opencode" {
 					u.line(
 						indent,

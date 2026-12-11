@@ -16,6 +16,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -101,6 +102,8 @@ func launchCommand(ctx context.Context, args []string, env config.Env, deps Deps
 		return launchPi(ctx, native, env, deps, p)
 	case "opencode":
 		return launchOpencode(ctx, native, env, deps, p)
+	case "hermes":
+		return launchTable(ctx, "hermes", native, env, deps, p, hermes.Ready, hermes.Launch)
 	case "omp":
 		return launchOmp(ctx, native, env, deps, p)
 	}
@@ -188,7 +191,7 @@ func launchTable(
 		return code
 	}
 	var sel harness.ModelSelection
-	if bin == "pi" || bin == "opencode" || bin == "omp" {
+	if isLauncherPrefTool(bin) {
 		alias, err := config.LoadModelPref(env.UserHome, env.BaseURL, bin)
 		if err != nil {
 			return fail(deps, err.Error())

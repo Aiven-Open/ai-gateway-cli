@@ -12,7 +12,7 @@ import (
 )
 
 // toolNames are the tools setup can configure, in menu order; each is also the name of its binary.
-var toolNames = []string{"pi", "opencode", "codex", "claude", "omp"}
+var toolNames = []string{"pi", "opencode", "codex", "claude", "omp", "hermes"}
 
 // laterHint tells how to configure any harness in toolNames later.
 func laterHint(cmd string) string {

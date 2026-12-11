@@ -2,7 +2,7 @@
 
 # aiven-ai-gateway
 
-Configure and launch Claude Code, Codex, Pi, OpenCode or OMP against Aiven
+Configure and launch Claude Code, Codex, Pi, OpenCode, OMP or Hermes Agent against Aiven
 AI Gateway.
 
 ## Install
@@ -60,8 +60,8 @@ Arrow keys or `j`/`k` move, `Space` toggles (`a` toggles all), `/` filters,
 or file. When no supported harness is found on `PATH`, bare `setup` prints
 install hints and `avn-aig login` without asking for a key. Bare
 `launch` opens a single-select list of installed harnesses. Without a
-terminal, pass the harness name (`claude`, `codex`, `pi`, `opencode` or
-`omp`).
+terminal, pass the harness name (`claude`, `codex`, `pi`, `opencode`,
+`omp` or `hermes`).
 
 Pass `--plain` on `setup` or `launch`, or set a nonempty `NO_COLOR` or
 `TERM=dumb`, to use numbered line prompts without colour, spinners or cursor
@@ -104,12 +104,13 @@ configuration files:
 | Pi | Aiven provider in `~/.pi/agent/models.json` | `pi --model aiven/<alias>` |
 | OpenCode | Aiven provider in `~/.config/opencode/opencode.json`, or `opencode.jsonc` when it exists; `$XDG_CONFIG_HOME/opencode` when set | `opencode` (when default); `opencode run -m aiven/<alias> ...` or, on OpenCode v2, `opencode mini -m aiven/<alias>` |
 | OMP | Aiven provider in `~/.omp/agent/models.yml` (or existing `models.yaml`) | `omp --model aiven/<alias>` |
+| Hermes Agent | Aiven provider in `~/.hermes/config.yaml` | `hermes --provider custom:aiven -m <alias>` |
 
 Setting Aiven as the default provider during `setup` also updates Claude's
 `~/.claude/settings.json`, Codex's top-level model/provider, Pi's
 `~/.pi/agent/settings.json`, OpenCode's `model`, or OMP's
 `modelRoles.default` in `~/.omp/agent/config.yml` (or existing
-`config.yaml`). Choosing launch-only keeps native defaults untouched; for Pi, OpenCode and OMP, `setup` persists your chosen default
+`config.yaml`), or Hermes's `model.provider` and `model.default`. Choosing launch-only keeps native defaults untouched; for Pi, OpenCode, OMP and Hermes, `setup` persists your chosen default
 model per gateway in `~/.config/aiven/ai-gateway-models.json` (`0600`) so
 `avn-aig <tool>` injects it automatically for Pi, OMP, OpenCode `run`, and
 OpenCode v2 `mini` sessions (explicit `-- --model`/`-m` flags still override,
@@ -163,7 +164,10 @@ one configuration change is approved.
   with a regular file.
 - **Custom config-directory variables are refused:** `CODEX_HOME`,
   `PI_CODING_AGENT_DIR`, `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR`,
-  `CLAUDE_CONFIG_DIR`, `OMP_PROFILE`, `PI_PROFILE`, `PI_CONFIG_DIR` and
+  `CLAUDE_CONFIG_DIR`, `OMP_PROFILE`, `PI_PROFILE`, `PI_CONFIG_DIR`,
+  `HERMES_HOME`, `HERMES_DATA_DIR_SUFFIX`, `HERMES_MANAGED_DIR`,
+  `HERMES_CONFIG_BACKEND`, `HERMES_IGNORE_USER_CONFIG`,
+  `HERMES_MANAGED`, `HERMES_TUI_GATEWAY_URL`, `HERMES_SAFE_MODE` and
   relative `XDG_CONFIG_HOME` values are rejected; configure redirected
   installations manually.
 - **Pi `auth.json` overrides the key helper:** if `~/.pi/agent/auth.json`
@@ -181,6 +185,10 @@ one configuration change is approved.
 - **OMP legacy JSON files:** without `models.yml`/`models.yaml`, existing
   legacy `models.json` or `settings.json` stops `setup`; run `omp` once so
   OMP migrates its files, then rerun `setup`.
+- **Hermes Agent with no provider of its own:** Hermes's classic CLI will not
+  chat until it has a usable provider. Make Aiven the default for Hermes in
+  `setup`, or run `hermes setup` first. `setup` says so when Hermes's
+  settings select no provider.
 - **Extended Unix ACLs and legacy consoles:** atomic backups and
   replacements preserve POSIX mode bits on Unix and DACLs on Windows, not
   extended Unix ACLs (`chmod +a`, `setfacl`). Windows terminals enable

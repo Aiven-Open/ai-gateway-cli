@@ -18,6 +18,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -25,7 +26,7 @@ import (
 )
 
 func isLauncherPrefTool(tool string) bool {
-	return tool == "pi" || tool == "opencode" || tool == "omp"
+	return tool == "pi" || tool == "opencode" || tool == "omp" || tool == "hermes"
 }
 
 // grantedModelPref returns the persisted launcher alias for tool when it is still granted by table.
@@ -276,6 +277,9 @@ func toolBadge(
 	case "omp":
 		_, err := omp.Ready(env.UserHome, env.BaseURL)
 		ready = err == nil
+	case "hermes":
+		_, err := hermes.Ready(env.UserHome, env.BaseURL)
+		ready = err == nil
 	case "claude":
 		ready = claude.Ready(env.UserHome, env.BaseURL) == nil
 	case "codex":
@@ -329,7 +333,7 @@ func resolvedToolModel(
 			}
 		}
 		return models.CodexOrFirst(table)
-	case "pi", "opencode", "omp":
+	case "pi", "opencode", "omp", "hermes":
 		return harness.AliasFor(table, sel)
 	}
 	return models.SonnetOrFirst(table)
@@ -592,7 +596,7 @@ func defaultToolPreviewModel(tool string, env config.Env, table []models.Model) 
 		return claude.DefaultModel(table)
 	case "codex":
 		return models.CodexOrFirst(table)
-	case "pi", "opencode", "omp":
+	case "pi", "opencode", "omp", "hermes":
 		if pref := grantedModelPref(env, table, tool); pref != "" {
 			return pref
 		}

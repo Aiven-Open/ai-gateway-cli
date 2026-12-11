@@ -21,6 +21,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -67,6 +68,22 @@ var setupTools = map[string]struct {
 		},
 		"claude",
 		[]string{"CLAUDE_CONFIG_DIR"},
+	},
+	"hermes": {
+		userConfig(hermes.Setup),
+		func(_ config.Env, t []models.Model, sel harness.ModelSelection) string {
+			return modelCommand(
+				runtime.GOOS,
+				"hermes --provider "+hermes.Provider+" -m ",
+				hermes.ModelFor(t, sel),
+			)
+		},
+		"hermes",
+		[]string{
+			"HERMES_HOME", "HERMES_DATA_DIR_SUFFIX", "HERMES_MANAGED_DIR",
+			"HERMES_CONFIG_BACKEND", "HERMES_IGNORE_USER_CONFIG", "HERMES_MANAGED",
+			"HERMES_TUI_GATEWAY_URL", "HERMES_SAFE_MODE",
+		},
 	},
 	"omp": {
 		userConfig(omp.Setup),

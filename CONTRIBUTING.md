@@ -65,7 +65,7 @@ the eight npm tarballs.
 - `internal/fsutil`: regular-file checks, directory-handle traversal,
   exclusive `.bak` backups and atomic file replacement.
 - `internal/gateway`: `/v1/models` client and protocol checks with a small output budget.
-- `internal/harness/{claude,codex,omp,opencode,pi}`: per-tool config
+- `internal/harness/{claude,codex,hermes,omp,opencode,pi}`: per-tool config
   inspection, in-place JSON/TOML/YAML editing and launch argument wiring.
 - `internal/models`: protocol routing and publisher grouping
   (`internal/models/groups.go`).

@@ -296,7 +296,7 @@ unset inherited environment variables.
 
 Each configured tool reads the key file of the gateway it was set up for, so
 a later login to another gateway changes no configured tool's key. Claude
-Code, Codex, Pi and OMP run a helper that prints that key file and fails
+Code, Codex, Pi, OMP and Hermes Agent run a helper that prints that key file and fails
 without it; OpenCode reads the file when it starts. The launcher clears an
 inherited `AIVEN_AI_GATEWAY_KEY` when starting these file-backed tools and
 clears `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` for Claude
@@ -326,7 +326,9 @@ The launcher supports the documented default config locations. It refuses
 `OPENCODE_CONFIG_DIR` or `CLAUDE_CONFIG_DIR` redirects rather than
 configuring files the tool would not read. Configure redirected
 installations manually. OMP additionally refuses `OMP_PROFILE`, `PI_PROFILE`
-and `PI_CONFIG_DIR`.
+and `PI_CONFIG_DIR`; Hermes Agent refuses `HERMES_HOME`,
+`HERMES_DATA_DIR_SUFFIX`, `HERMES_MANAGED_DIR`, `HERMES_CONFIG_BACKEND`, `HERMES_IGNORE_USER_CONFIG`, `HERMES_MANAGED`,
+`HERMES_TUI_GATEWAY_URL` and `HERMES_SAFE_MODE`.
 
 ## Diff Previews, Redaction and File Replacement
 
@@ -471,6 +473,43 @@ when Aiven is not set as the native default. During `launch`, when injecting `-m
 Aiven provider left in `opencode.json`. Setup and launch refuse a relative
 `XDG_CONFIG_HOME`, which OpenCode would resolve against the directory each
 session starts in.
+
+### Hermes Agent
+
+Hermes setup writes `providers.aiven` in `~/.hermes/config.yaml`
+(`AppData\Local\hermes\config.yaml` under the profile on Windows; a
+relocated `LOCALAPPDATA` is not followed) with `transport:
+chat_completions`, a `key_cmd` that prints the gateway's key file, and
+every granted chat model with its context length when the gateway reports
+one.
+Every model uses Chat Completions, since a Hermes provider entry has one
+transport, and setup checks that protocol with the chosen model. The rewrite
+preserves unrelated YAML comments and anchors, as for OMP. As the native
+default, setup sets `model.provider` to `custom:aiven` and `model.default`,
+replaces a `model.context_length` with the new model's, and leaves the other
+`model` fields as they are. A config that already starts on Aiven has its
+own default model checked against the key.
+
+Without native arguments, `launch hermes` runs `hermes --provider
+custom:aiven -m <alias>` with the model chosen in setup; native arguments
+pass through unchanged.
+
+Setup and launch refuse what would make Hermes use another endpoint, key or
+model: an active profile other than `default`, `/etc/hermes/config.yaml`,
+another enabled provider that answers to `aiven`, `model.openai_runtime`
+set to `codex_app_server` or to an environment reference, an
+`Authorization` or API-key header in the model or provider headers, a
+credential stored for the provider with `hermes auth add`, and a model alias
+named like the gateway model. Launch accepts only the `key_cmd` that setup
+writes. Hermes's own `fallback_providers` and `fallback_model` are left as
+they are, so a failed request can still move to another provider.
+
+Hermes's classic CLI will not chat without a usable provider, whatever
+`--provider` says: make Aiven the default, or run `hermes setup` first.
+Setup says so when the config selects no provider. The configuration has
+been checked against Hermes Agent 1.0.0 and there is no runtime version
+check: a release that does not read `key_cmd` cannot authenticate with this
+provider, and the backup restores the previous one.
 
 ### Pi and OMP
 

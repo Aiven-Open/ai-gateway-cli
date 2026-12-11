@@ -357,7 +357,7 @@ func TestSetupZeroInstalledToolsExitsBeforeKeyAndNonInteractiveWithoutYesSavesNo
 		t.Parallel()
 		g := newGatewayDouble(t)
 		s := newSession(t, g)
-		s.runner.missing = []string{"pi", "opencode", "codex", "claude", "omp"}
+		s.runner.missing = []string{"pi", "opencode", "codex", "claude", "omp", "hermes"}
 		p := &scriptedPrompter{}
 		s.deps.Prompter = p
 		r := s.run("setup")
@@ -670,7 +670,7 @@ func TestSavedPreferenceAloneLeavesBadgeNew(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSession(t, newGatewayDouble(t)).loggedIn(keyProduction)
-			for _, other := range []string{"pi", "opencode", "codex", "claude", "omp"} {
+			for _, other := range []string{"pi", "opencode", "codex", "claude", "omp", "hermes"} {
 				if other != tc.tool {
 					s.runner.missing = append(s.runner.missing, other)
 				}
