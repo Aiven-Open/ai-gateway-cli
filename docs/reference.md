@@ -259,8 +259,11 @@ decision (`clef`) models stay in listings and catalogues, but are skipped when
 choosing automatic defaults or protocol-check representatives whenever a
 chat-capable model is available. The gateway controls catalogue access; the launcher applies
 no public-model allowlist. Publisher and display names do not establish a
-protocol. OpenCode and GitHub Copilot CLI check a granted representative on
-their one protocol, OpenAI Chat Completions.
+protocol. GitHub Copilot CLI checks a granted representative on its one
+protocol, OpenAI Chat Completions. OpenCode sends Claude models over Anthropic
+Messages, through a per-model `@ai-sdk/anthropic` package so that its prompt
+caching applies, and every other model over Chat Completions; it checks its
+default model on the protocol that model uses.
 Successful basic checks establish only the tested model's route.
 
 OMP runs as the ordinary coding harness, with its native tools. The

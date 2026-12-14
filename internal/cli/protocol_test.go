@@ -779,7 +779,7 @@ func TestConcurrentProbesDeterministicOrderAndPartialFailure(t *testing.T) {
 		}
 	})
 	s := newSession(t, g).stdin(keyValid)
-	s.deps.Prompter = &scriptedPrompter{answers: []string{"claude,codex,opencode"}}
+	s.deps.Prompter = &scriptedPrompter{answers: []string{"claude,codex,copilot"}}
 	r := s.run("setup", "--key-stdin", "--yes")
 	if r.code != 1 {
 		t.Fatalf("expected partial failure exit 1, got %d:\n%s", r.code, r.stderr)
@@ -795,19 +795,42 @@ func TestConcurrentProbesDeterministicOrderAndPartialFailure(t *testing.T) {
 		t.Errorf("protocol output not in deterministic sorted order (msg=%d chat=%d resp=%d):\n%s",
 			msgIdx, chatIdx, respIdx, r.stderr)
 	}
-	// Healthy tools (claude, codex) were configured while failing tool (opencode) was not.
+	// Healthy tools (claude, codex) were configured while failing tool (copilot) was not.
 	if _, err := os.Stat(filepath.Join(s.fakeHome, ".claude/aiven.settings.json")); err != nil {
 		t.Errorf("claude not configured despite passing: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(s.fakeHome, ".codex/aiven.config.toml")); err != nil {
 		t.Errorf("codex not configured despite passing: %v", err)
 	}
-	if _, err := os.Stat(
-		filepath.Join(s.fakeHome, ".config/opencode/opencode.json"),
-	); !os.IsNotExist(
-		err,
-	) {
-		t.Errorf("opencode written despite failing probe: %v", err)
+	if _, err := os.Stat(filepath.Join(s.fakeHome, toolFiles["copilot"])); !os.IsNotExist(err) {
+		t.Errorf("copilot written despite failing probe: %v", err)
+	}
+}
+
+// OpenCode sends a Claude default over Messages, so setup checks that protocol and not Chat
+// Completions, which OpenCode no longer uses for it.
+func TestOpencodeChecksAClaudeDefaultOverMessages(t *testing.T) {
+	t.Parallel()
+	g := newGatewayDouble(t)
+	g.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet"},{"id":"glm"}]}`))
+			return
+		}
+		if r.URL.Path == "/v1/messages" {
+			_, _ = w.Write([]byte(`{"type":"message","content":[]}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"wrong protocol"}}`))
+	})
+	s := newSession(t, g).stdin(keyValid)
+	r := s.run("setup", "opencode", "--key-stdin", "--yes")
+	if r.code != 0 || !strings.Contains(r.stderr, "OK Messages with claude-sonnet") {
+		t.Fatalf("code=%d stderr=%s", r.code, r.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(s.fakeHome, toolFiles["opencode"])); err != nil {
+		t.Errorf("opencode not written: %v", err)
 	}
 }
 

@@ -21,8 +21,28 @@ import (
 )
 
 type model struct {
-	Name  string `json:"name"`
-	Limit *limit `json:"limit,omitempty"`
+	Name     string         `json:"name"`
+	Limit    *limit         `json:"limit,omitempty"`
+	Provider *modelProvider `json:"provider,omitempty"`
+}
+
+// modelProvider overrides the provider's package for one model; the model keeps the provider's
+// options, so it reaches the same gateway with the same key.
+type modelProvider struct {
+	NPM string `json:"npm"`
+}
+
+// messagesPackage serves a model over Anthropic Messages: it posts to baseURL + "/messages", and
+// OpenCode places prompt-cache breakpoints only on the protocols that lower them, which the
+// openai-compatible package does not.
+const messagesPackage = "@ai-sdk/anthropic"
+
+// modelPackage is the package OpenCode must use for alias, or "" for the provider's own.
+func modelPackage(alias string) string {
+	if models.ModelProtocol(alias) == models.Messages {
+		return messagesPackage
+	}
+	return ""
 }
 
 type limit struct {
@@ -76,6 +96,9 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		e := model{Name: m.DisplayName()}
 		if m.Context != nil {
 			e.Limit = &limit{Context: *m.Context, Output: outputLimit(m)}
+		}
+		if npm := modelPackage(m.Alias); npm != "" {
+			e.Provider = &modelProvider{NPM: npm}
 		}
 		list[m.Alias] = e
 	}
@@ -316,7 +339,7 @@ func Launch(in harness.Input) (harness.Plan, error) {
 	}, nil
 }
 
-// Ready checks the file reference and protocol of the existing provider. It never needs the key in the environment,
+// Ready checks the file reference and protocol of the existing provider and of each model in it. It never needs the key in the environment,
 // since it accepts only the {file:} reference.
 func Ready(home, configHome, baseURL string) (bool, error) {
 	// An empty home would make the path relative, naming a file in the working directory.
@@ -338,6 +361,14 @@ func Ready(home, configHome, baseURL string) (bool, error) {
 	if p["npm"] != "@ai-sdk/openai-compatible" || options["baseURL"] != baseURL+"/v1" ||
 		options["apiKey"] != APIKey(baseURL) || len(list) == 0 {
 		return false, fmt.Errorf("%s has no compatible Aiven provider", path)
+	}
+	for alias, entry := range list {
+		m, _ := entry.(map[string]any)
+		override, _ := m["provider"].(map[string]any)
+		npm, _ := override["npm"].(string)
+		if npm != modelPackage(alias) {
+			return false, fmt.Errorf("%s has incompatible Aiven model wiring", path)
+		}
 	}
 	return false, nil
 }

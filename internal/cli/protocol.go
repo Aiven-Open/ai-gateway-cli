@@ -156,7 +156,12 @@ func toolChecks(
 		return claudePickChecks(env.UserHome, table, sel, path, append([]string{alias}, configured...))
 	case "opencode", "copilot":
 		model := cmp.Or(chosen, models.SonnetOrFirst(table))
-		return []probeKey{{protocol: models.ChatCompletions, model: model}}, nil
+		protocol := models.ChatCompletions
+		// OpenCode sends Claude models over Messages and every other model over Chat Completions.
+		if tool == "opencode" && models.ModelProtocol(model) == models.Messages {
+			protocol = models.Messages
+		}
+		return []probeKey{{protocol: protocol, model: model}}, nil
 	}
 	return nil, fmt.Errorf("unresolved configured protocols for %s", tool)
 }

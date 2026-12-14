@@ -46,12 +46,14 @@ func TestOpencodeLaunchesWithGatewayProviderConfig(t *testing.T) {
 			"limit": map[string]any{"context": 1e6, "output": 32000.0},
 		},
 		"claude-opus": map[string]any{
-			"name":  "Claude Opus",
-			"limit": map[string]any{"context": 1e6, "output": 32000.0},
+			"name":     "Claude Opus",
+			"limit":    map[string]any{"context": 1e6, "output": 32000.0},
+			"provider": map[string]any{"npm": "@ai-sdk/anthropic"},
 		},
 		"claude-sonnet": map[string]any{
-			"name":  "claude-sonnet",
-			"limit": map[string]any{"context": 1e6, "output": 64000.0},
+			"name":     "claude-sonnet",
+			"limit":    map[string]any{"context": 1e6, "output": 64000.0},
+			"provider": map[string]any{"npm": "@ai-sdk/anthropic"},
 		},
 		"glm": map[string]any{
 			"name":  "glm",

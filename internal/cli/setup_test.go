@@ -1036,7 +1036,7 @@ func TestSetupKeepsOldKeyWhenAnotherToolFailsItsChecks(t *testing.T) {
 	if r := s.stdin(keyShort).run("setup", "--key-stdin", "--yes", "claude"); r.code != 0 {
 		t.Fatalf("first setup: exit %d, stderr %q", r.code, r.stderr)
 	}
-	s.deps.Prompter = &scriptedPrompter{answers: []string{"claude,opencode"}}
+	s.deps.Prompter = &scriptedPrompter{answers: []string{"claude,copilot"}}
 	r := s.stdin(keyBare).run("setup", "--key-stdin", "--yes")
 	if got := readOrEmpty(t, s.keyPath()); got != keyShort+"\n" {
 		t.Errorf("key file = %q, want %q; exit %d, stderr %q", got, keyShort+"\n", r.code, r.stderr)

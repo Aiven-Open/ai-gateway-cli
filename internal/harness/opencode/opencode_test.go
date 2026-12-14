@@ -108,8 +108,9 @@ func TestSetupAddsTheProviderAndLeavesTheDefaultAlone(t *testing.T) {
 				},
 				"kimi": map[string]any{"name": "Kimi"},
 				"claude-sonnet": map[string]any{
-					"name":  "Claude Sonnet",
-					"limit": map[string]any{"context": 1e6, "output": 64000.0},
+					"name":     "Claude Sonnet",
+					"limit":    map[string]any{"context": 1e6, "output": 64000.0},
+					"provider": map[string]any{"npm": "@ai-sdk/anthropic"},
 				},
 			},
 		}},
@@ -322,7 +323,14 @@ func TestReadyChecksTheProvider(t *testing.T) {
 		"another package":    provider("@ai-sdk/anthropic", opencode.APIKey(baseURL), `{"glm":{}}`),
 		"another key source": provider("@ai-sdk/openai-compatible", "{env:AIVEN_AI_GATEWAY_KEY}", `{"glm":{}}`),
 		"no models":          provider("@ai-sdk/openai-compatible", opencode.APIKey(baseURL), `{}`),
-		"unreadable":         `{`,
+		"Claude over Chat Completions": provider(
+			"@ai-sdk/openai-compatible", opencode.APIKey(baseURL), `{"glm":{},"claude-sonnet":{}}`,
+		),
+		"another model over Messages": provider(
+			"@ai-sdk/openai-compatible", opencode.APIKey(baseURL),
+			`{"glm":{"provider":{"npm":"@ai-sdk/anthropic"}}}`,
+		),
+		"unreadable": `{`,
 	} {
 		write(t, configPath(in), data)
 		if _, err := opencode.Ready(in.UserHome, "", baseURL); err == nil {
@@ -733,4 +741,46 @@ func openCodeV1Usable(context, output int) int {
 		reserved = outputTokenMax
 	}
 	return max(0, context-reserved)
+}
+
+// A config written before Claude models moved to Messages keeps its aiven/<alias> default: rerunning
+// setup rewrites only the aiven provider, and the selector still names a model in it.
+func TestSetupMovesAnExistingClaudeDefaultToMessages(t *testing.T) {
+	in := input(t)
+	in.Table = []models.Model{{Alias: "claude-sonnet-5-5"}, {Alias: "glm"}}
+	write(t, configPath(in), `{
+  "model": "aiven/claude-sonnet-5-5",
+  "provider": {
+    "aiven": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {"baseURL": "`+baseURL+`/v1", "apiKey": "`+opencode.APIKey(baseURL)+`"},
+      "models": {"claude-sonnet-5-5": {"name": "claude-sonnet-5-5"}, "glm": {"name": "glm"}}
+    }
+  }
+}`)
+	if _, err := opencode.Ready(in.UserHome, "", baseURL); err == nil {
+		t.Error("Ready with Claude over Chat Completions; setup would not be offered")
+	}
+	got := setUp(t, in)
+	providers := got["provider"].(map[string]any)
+	list := providers["aiven"].(map[string]any)["models"].(map[string]any)
+	claude, _ := list["claude-sonnet-5-5"].(map[string]any)
+	if got["model"] != "aiven/claude-sonnet-5-5" || len(providers) != 1 ||
+		!reflect.DeepEqual(claude["provider"], map[string]any{"npm": "@ai-sdk/anthropic"}) ||
+		list["glm"].(map[string]any)["provider"] != nil {
+		t.Errorf("opencode.json = %v", got)
+	}
+	if _, err := opencode.Ready(in.UserHome, "", baseURL); err != nil {
+		t.Errorf("Ready after setup: %v", err)
+	}
+	alias, ok := opencode.AivenModelAlias(got["model"].(string))
+	if !ok || list[alias] == nil {
+		t.Errorf("default %v names no configured model", got["model"])
+	}
+	in.Args = []string{"run", "hi"}
+	in.Selection = harness.ModelSelection{Model: "claude-sonnet-5-5"}
+	plan, err := opencode.Launch(in)
+	if err != nil || !slices.Contains(plan.Argv, "aiven/claude-sonnet-5-5") {
+		t.Errorf("Launch = %v, %v", plan.Argv, err)
+	}
 }
