@@ -27,6 +27,7 @@ const (
 func ptr[T any](v T) *T { return &v }
 
 // granted holds a model with both limits, one with only a window, one with only an output limit, and one with neither.
+// OpenCode needs both limits or neither, so a window alone gets a bounded output limit.
 func granted() []models.Model {
 	return []models.Model{
 		{Alias: "glm"},
@@ -100,9 +101,12 @@ func TestSetupAddsTheProviderAndLeavesTheDefaultAlone(t *testing.T) {
 			"npm": "@ai-sdk/openai-compatible", "name": "Aiven AI Gateway",
 			"options": map[string]any{"baseURL": baseURL + "/v1", "apiKey": opencode.APIKey(baseURL)},
 			"models": map[string]any{
-				"glm":     map[string]any{"name": "glm"},
-				"gpt-sol": map[string]any{"name": "GPT Sol"},
-				"kimi":    map[string]any{"name": "Kimi"},
+				"glm": map[string]any{"name": "glm"},
+				"gpt-sol": map[string]any{
+					"name":  "GPT Sol",
+					"limit": map[string]any{"context": 400000.0, "output": 32000.0},
+				},
+				"kimi": map[string]any{"name": "Kimi"},
 				"claude-sonnet": map[string]any{
 					"name":  "Claude Sonnet",
 					"limit": map[string]any{"context": 1e6, "output": 64000.0},
@@ -677,4 +681,56 @@ func TestLaunchRootNativeModelWarningsAndCatalogueChecks(t *testing.T) {
 			}
 		},
 	)
+}
+
+// OpenCode v2 compacts a model without a limit against its own 200k-token default, so a long
+// window must reach it even when the gateway lists no output limit. OpenCode v1 keeps the output
+// limit free in the window and compacts once a step's tokens reach the rest, so the fallback must
+// leave a short window room for the prompt.
+func TestSetupBoundsTheOutputLimitOfAWindowWithoutOne(t *testing.T) {
+	// step is a small first exchange, which must not trigger compaction on a window of 8,000 or more.
+	const step = 1_000
+	windows := []struct {
+		alias           string
+		context, output int
+	}{
+		{"long", 1_000_000, 32_000},
+		{"sol", 400_000, 32_000},
+		{"medium", 32_000, 8_000},
+		{"short", 8_000, 2_000},
+		{"tiny", 3, 1},
+	}
+	in := input(t)
+	in.Table = nil
+	for _, w := range windows {
+		in.Table = append(in.Table, models.Model{Alias: w.alias, Context: ptr(w.context)})
+	}
+	providers := setUp(t, in)["provider"].(map[string]any)
+	list := providers["aiven"].(map[string]any)["models"].(map[string]any)
+	for _, w := range windows {
+		got, _ := list[w.alias].(map[string]any)["limit"].(map[string]any)
+		want := map[string]any{"context": float64(w.context), "output": float64(w.output)}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s limit = %v, want %v", w.alias, got, want)
+		}
+		context, _ := got["context"].(float64)
+		output, _ := got["output"].(float64)
+		room := openCodeV1Usable(int(context), int(output))
+		if room <= 0 || w.context >= 8_000 && step >= room {
+			t.Errorf("%s: OpenCode v1 compacts at %d tokens", w.alias, room)
+		}
+	}
+}
+
+// openCodeV1Usable is the step size at which OpenCode v1 compacts a model with these limits and
+// no input limit or reserve set (usable in session/overflow.ts, maxOutputTokens in
+// provider/transform.ts, both v1.17.12): the window less the output limit, capped at 32,000,
+// where an output limit of 0 counts as that cap.
+func openCodeV1Usable(context, output int) int {
+	const outputTokenMax = 32_000
+	reserved := min(output, outputTokenMax)
+	if reserved == 0 {
+		reserved = outputTokenMax
+	}
+	return max(0, context-reserved)
 }

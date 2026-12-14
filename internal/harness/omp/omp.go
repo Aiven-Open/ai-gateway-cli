@@ -58,10 +58,23 @@ func Setup(in harness.Input) (harness.Plan, error) {
 	var list []map[string]any
 	for _, m := range models.Sorted(in.Table) {
 		protocol := models.ModelProtocol(m.Alias)
-		list = append(list, map[string]any{
+		entry := map[string]any{
 			"id": m.Alias, "name": m.DisplayName(), "api": string(protocol),
 			"baseUrl": protocol.BaseURL(in.BaseURL),
-		})
+		}
+		if m.Context != nil {
+			entry["contextWindow"] = *m.Context
+		}
+		if m.MaxOutput != nil {
+			entry["maxTokens"] = *m.MaxOutput
+		}
+		if m.Priced() {
+			entry["cost"] = map[string]any{
+				"input": *m.InUSD1M, "output": *m.OutUSD1M,
+				"cacheRead": deref(m.CacheReadUSD1M), "cacheWrite": deref(m.CacheWriteUSD1M),
+			}
+		}
+		list = append(list, entry)
 	}
 	data, err := mergeConfig(modelPath, "providers", "aiven", map[string]any{
 		"baseUrl": in.BaseURL + "/v1", "apiKey": APIKey(in.BaseURL), "auth": "apiKey", "models": list,
@@ -81,6 +94,13 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		files = append(files, harness.File{Path: configPath, Data: data, Backup: true})
 	}
 	return harness.Plan{Files: files}, nil
+}
+
+func deref(f *float64) float64 {
+	if f == nil {
+		return 0
+	}
+	return *f
 }
 
 // Launch selects the configured (or persisted setup) default model when there are no native args, and passes native

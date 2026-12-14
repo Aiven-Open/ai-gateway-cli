@@ -3,11 +3,62 @@
 package models_test
 
 import (
+	"math"
 	"slices"
 	"testing"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
+
+func TestModelPriced(t *testing.T) {
+	t.Parallel()
+
+	zero, positive := new(0.0), new(0.1)
+	for _, tt := range []struct {
+		name string
+		m    models.Model
+		want bool
+	}{
+		{
+			name: "negative input with positive cache rate",
+			m:    models.Model{InUSD1M: new(-1.0), OutUSD1M: zero, CacheReadUSD1M: positive},
+		},
+		{
+			name: "NaN output with positive input",
+			m:    models.Model{InUSD1M: positive, OutUSD1M: new(math.NaN())},
+		},
+		{
+			name: "positive infinity cache read",
+			m:    models.Model{InUSD1M: zero, OutUSD1M: zero, CacheReadUSD1M: new(math.Inf(1))},
+		},
+		{
+			name: "negative infinity cache write with positive cache read",
+			m: models.Model{
+				InUSD1M: zero, OutUSD1M: zero, CacheReadUSD1M: positive, CacheWriteUSD1M: new(math.Inf(-1)),
+			},
+		},
+		{
+			name: "zero base rates with positive cache read",
+			m:    models.Model{InUSD1M: zero, OutUSD1M: zero, CacheReadUSD1M: positive},
+			want: true,
+		},
+		{
+			name: "all zero rates",
+			m:    models.Model{InUSD1M: zero, OutUSD1M: zero, CacheReadUSD1M: zero, CacheWriteUSD1M: zero},
+		},
+		{
+			name: "missing base rate with positive sibling",
+			m:    models.Model{OutUSD1M: positive},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.m.Priced(); got != tt.want {
+				t.Errorf("Priced() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestModelIsNonChat(t *testing.T) {
 	t.Parallel()

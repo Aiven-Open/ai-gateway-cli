@@ -71,6 +71,8 @@ func TestModelsContextWindowFallsBackToMaxInput(t *testing.T) {
 
 func ptr(n int) *int { return &n }
 
+func fptr(f float64) *float64 { return &f }
+
 func deref(p *int) any {
 	if p == nil {
 		return nil
@@ -403,5 +405,44 @@ func TestProbeKeepsTruncatedBodyApartFromTimeout(t *testing.T) {
 	if status != http.StatusOK || err == nil || errors.As(err, &unreachable) ||
 		!strings.Contains(err.Error(), "read basic check response") {
 		t.Fatalf("status %d, err = %v", status, err)
+	}
+}
+
+func TestModelsDecodesPricesAndDropsNegativeOnes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[` +
+			`{"id":"claude-sonnet","input_usd_per_million_tokens":3,` +
+			`"output_usd_per_million_tokens":15,"cache_read_usd_per_million_tokens":0.3,` +
+			`"cache_write_usd_per_million_tokens":3.75},` +
+			`{"id":"gpt-sol","input_usd_per_million_tokens":-1,` +
+			`"output_usd_per_million_tokens":0,"cache_read_usd_per_million_tokens":-1,` +
+			`"cache_write_usd_per_million_tokens":0},` +
+			`{"id":"glm","input_usd_per_million_tokens":0,"output_usd_per_million_tokens":-1}]}`))
+	}))
+	defer srv.Close()
+	ms, err := gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}.Models(
+		context.Background(), "sk",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ms[0].InUSD1M, fptr(3)) || !reflect.DeepEqual(ms[0].OutUSD1M, fptr(15)) {
+		t.Errorf("claude-sonnet base prices = %v %v", ms[0].InUSD1M, ms[0].OutUSD1M)
+	}
+	if ms[1].InUSD1M != nil || !reflect.DeepEqual(ms[1].OutUSD1M, fptr(0)) {
+		t.Errorf("gpt-sol base prices = %v %v", ms[1].InUSD1M, ms[1].OutUSD1M)
+	}
+	if !reflect.DeepEqual(ms[2].InUSD1M, fptr(0)) || ms[2].OutUSD1M != nil {
+		t.Errorf("glm base prices = %v %v", ms[2].InUSD1M, ms[2].OutUSD1M)
+	}
+	if !reflect.DeepEqual(ms[0].CacheReadUSD1M, fptr(0.3)) ||
+		!reflect.DeepEqual(ms[0].CacheWriteUSD1M, fptr(3.75)) {
+		t.Errorf("claude-sonnet cache prices = %v %v", ms[0].CacheReadUSD1M, ms[0].CacheWriteUSD1M)
+	}
+	if ms[1].CacheReadUSD1M != nil || !reflect.DeepEqual(ms[1].CacheWriteUSD1M, fptr(0.0)) {
+		t.Errorf("gpt-sol cache prices = %v %v", ms[1].CacheReadUSD1M, ms[1].CacheWriteUSD1M)
+	}
+	if ms[2].CacheReadUSD1M != nil || ms[2].CacheWriteUSD1M != nil {
+		t.Errorf("glm cache prices = %v %v", ms[2].CacheReadUSD1M, ms[2].CacheWriteUSD1M)
 	}
 }

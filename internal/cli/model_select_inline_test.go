@@ -1362,6 +1362,10 @@ func claudeSlots(t *testing.T, home string) string {
 	return strings.TrimSuffix(fmt.Sprintln(got...), "\n")
 }
 
+// claudeAdHoc is the hint both model lists give: the launcher passes Aiven's settings itself, so the command works
+// whether or not Aiven is Claude Code's default.
+const claudeAdHoc = "Other granted models still work with aiven-ai-gateway claude --model <id>."
+
 // Inline rows answer: Models for Claude Code (Recommended defaults, Choose models), the model list, the default
 // among the picks, Default provider (1 is launch only), Review (0 is Apply). Plain rows type the same steps.
 func TestSetupChoosesModelsForClaudeCode(t *testing.T) {
@@ -1407,6 +1411,7 @@ func TestSetupChoosesModelsForClaudeCode(t *testing.T) {
 				"deepseek-v4.1-flash takes the opus tier",
 			},
 			probes: []string{"deepseek-v4.1-flash", "gemini-4-neon", "gpt-6-astra"},
+			says:   []string{claudeAdHoc},
 			check: func(t *testing.T, _ string, asked []choice) {
 				if got := optionLabels(asked[0]); !slices.Equal(got, []string{"Recommended defaults", "Choose models"}) {
 					t.Errorf("menu = %q", got)
@@ -1523,7 +1528,7 @@ func TestSetupChoosesModelsForClaudeCode(t *testing.T) {
 			name: "plain list refuses six models from other vendors", catalogue: claudeWideCatalogue,
 			plain: []string{"2", "1,2,3,4,5,6,7", "2,4", "2", "n", "1"},
 			slots: "gemini-4-neon gemini-4-neon claude-sonnet-5-5 claude-sonnet-5-5 claude-sonnet-5-5 claude-sonnet-5-5",
-			says:  []string{claudeLimitNote, claudePlainLimit},
+			says:  []string{claudeLimitNote, claudePlainLimit, claudeAdHoc},
 		},
 		{
 			name: "without Claude models every pick counts", catalogue: openWeightSixCatalogue,
@@ -1531,6 +1536,7 @@ func TestSetupChoosesModelsForClaudeCode(t *testing.T) {
 				{picked: []int{1}}, {picked: []int{0, 1, 2, 3, 4}}, {picked: []int{0}}, {picked: []int{1}}, {picked: []int{0}},
 			},
 			slots: "qwen3-coder-30b qwen3-coder-30b gemma-3-27b kimi-k3 gpt-oss-20b glm-4.7-flash",
+			says:  []string{claudeAdHoc},
 			check: func(t *testing.T, _ string, asked []choice) {
 				five := []bool{true, true, true, true, true, false}
 				if got := asked[1].refuse(five, 5); got != allLimitRefusal {
@@ -1545,7 +1551,7 @@ func TestSetupChoosesModelsForClaudeCode(t *testing.T) {
 			name: "plain list without Claude models refuses six", catalogue: openWeightSixCatalogue,
 			plain: []string{"2", "1,2,3,4,5,6", "1,2", "1", "n", "1"},
 			slots: "qwen3-coder-30b qwen3-coder-30b gemma-3-27b qwen3-coder-30b qwen3-coder-30b qwen3-coder-30b",
-			says:  []string{allLimitNote, allPlainLimit},
+			says:  []string{allLimitNote, allPlainLimit, claudeAdHoc},
 		},
 		{
 			name: "plain list takes ids and Back keeps picks", catalogue: claudeMixCatalogue,

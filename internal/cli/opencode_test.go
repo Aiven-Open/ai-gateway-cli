@@ -41,13 +41,22 @@ func TestOpencodeLaunchesWithGatewayProviderConfig(t *testing.T) {
 	provider := cfg["provider"].(map[string]any)["aiven"].(map[string]any)
 	options, got := provider["options"].(map[string]any), provider["models"].(map[string]any)
 	want := map[string]any{
-		"aiven-model": map[string]any{"name": "aiven-model"},
-		"claude-opus": map[string]any{"name": "Claude Opus"},
+		"aiven-model": map[string]any{
+			"name":  "aiven-model",
+			"limit": map[string]any{"context": 1e6, "output": 32000.0},
+		},
+		"claude-opus": map[string]any{
+			"name":  "Claude Opus",
+			"limit": map[string]any{"context": 1e6, "output": 32000.0},
+		},
 		"claude-sonnet": map[string]any{
 			"name":  "claude-sonnet",
 			"limit": map[string]any{"context": 1e6, "output": 64000.0},
 		},
-		"glm":     map[string]any{"name": "glm"},
+		"glm": map[string]any{
+			"name":  "glm",
+			"limit": map[string]any{"context": 1310720.0, "output": 32000.0},
+		},
 		"gpt-sol": map[string]any{"name": "gpt-sol"},
 	}
 	if cfg["$schema"] != "https://opencode.ai/config.json" || cfg["model"] != nil ||

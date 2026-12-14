@@ -56,6 +56,7 @@ const (
 	// ai.aiven.io names beside historical aliases for the same models.
 	keyMixedNames = "sk-test-mixed-names"
 	keyMaxInput   = "sk-test-max-input"
+	keyCostRates  = "sk-test-cost-rates"
 	keyShort      = "sk-short"
 	keyBare       = "bare-key-000"
 	keyLong       = "AVNS_test.fixture00000000wxyz"
@@ -119,6 +120,14 @@ const (
 )
 
 var keyModels = map[string][]string{
+	keyCostRates: {
+		`{"id":"negative-input","input_usd_per_million_tokens":-1,` +
+			`"output_usd_per_million_tokens":0,"cache_read_usd_per_million_tokens":0.1}`,
+		`{"id":"negative-output","input_usd_per_million_tokens":0,` +
+			`"output_usd_per_million_tokens":-1,"cache_read_usd_per_million_tokens":0.1}`,
+		`{"id":"zero-base","input_usd_per_million_tokens":0,` +
+			`"output_usd_per_million_tokens":0,"cache_read_usd_per_million_tokens":0.1}`,
+	},
 	keyOwnedFable: {
 		`{"id":"claude-fable-5-2","object":"model","created":0,"owned_by":"anthropic"}`,
 		`{"id":"gpt-5.4","object":"model","created":0,"owned_by":"OpenAI"}`,

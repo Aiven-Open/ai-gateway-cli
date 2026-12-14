@@ -104,6 +104,30 @@ func TestClaudeOverlayCarriesModelAndEnvButNotKey(t *testing.T) {
 	}
 }
 
+// The model lists hint at `<launcher> claude --model <id>` for a granted model they leave out. With Aiven kept out of
+// Claude Code's own settings, that command still reaches the gateway and runs the model it names.
+func TestClaudeRunsAModelNamedAfterTheHarnessWithoutBeingTheDefault(t *testing.T) {
+	g := newGatewayDouble(t)
+	s := newSession(t, g).loggedIn(keyValid)
+	if r := s.run("setup", "claude", "--yes"); r.code != 0 {
+		t.Fatalf("setup: %s", r.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(s.fakeHome, ".claude", "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("setup made Aiven the native default: %v", err)
+	}
+	if r := s.run("claude", "--model", "glm"); r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	c := s.launched()
+	want := []string{"claude", "--settings", c.argv[2], "--model", "glm"}
+	if !slices.Equal(c.argv, want) {
+		t.Errorf("argv = %q, want %q", c.argv, want)
+	}
+	if got, _ := c.envVar("ANTHROPIC_BASE_URL"); got != g.URL {
+		t.Errorf("ANTHROPIC_BASE_URL = %q, want %q", got, g.URL)
+	}
+}
+
 func launchSettings(t *testing.T, c execCall) map[string]any {
 	t.Helper()
 	if len(c.argv) < 3 || c.argv[1] != "--settings" {

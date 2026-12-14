@@ -106,7 +106,10 @@ arrow-key list refuses it where you tick it, and plain mode refuses the answer
 and asks again. A model counts as a Claude model when the gateway lists it under
 Anthropic, or names no publisher for it and its id starts with `claude-`. On a
 key with no Claude models, the list says up to five models without mentioning
-Claude models, and Review does not promise discovered Claude models. Then choose
+Claude models, and Review does not promise discovered Claude models. Both forms
+of the list note that other granted models still work with `avn-aig claude
+--model <id>`, which carries the Aiven settings whether or not Aiven is Claude
+Code's default. Then choose
 the default, which setup writes to `model`. A ticked Claude model goes in the
 tier its id names, and when two ticked models name the same tier the first
 ticked takes it. The other picks fill `ANTHROPIC_CUSTOM_MODEL_OPTION` first,
@@ -263,6 +266,12 @@ Successful basic checks establish only the tested model's route.
 OMP runs as the ordinary coding harness, with its native tools. The
 configuration has been checked against OMP 18.15.0; there is no runtime
 version gate.
+
+Pi and OMP write a model's `cost` block only when the catalogue lists finite,
+non-negative input and output rates and at least one valid rate is positive.
+Rates are per million tokens. An explicitly listed base rate of zero is
+valid. Missing or invalid cache rates are written as zero in an included
+`cost` block.
 
 `login` displays the selected gateway before reading an explicitly supplied
 key, checks model listing and saves the key. It does not use an environment
