@@ -41,6 +41,26 @@ type catalogMockGateway struct {
 func newCatalogMockGateway(t *testing.T, opts catalogGatewayOpts) *catalogMockGateway {
 	t.Helper()
 	g := &catalogMockGateway{}
+	// Like the gateway, a non-empty listed type decides chat-endpoint eligibility; omitted, null
+	// and blank types fall back to the alias.
+	types := map[string]string{}
+	for _, e := range opts.entries {
+		var entry struct {
+			ID   string
+			Type json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(e), &entry); err != nil {
+			t.Fatalf("catalogue entry %s: %v", e, err)
+		}
+		if trimmed := strings.TrimSpace(string(entry.Type)); trimmed != "" && trimmed != "null" {
+			var typ string
+			if err := json.Unmarshal(entry.Type, &typ); err != nil {
+				types[entry.ID] = "invalid"
+			} else if clean := strings.TrimSpace(typ); clean != "" {
+				types[entry.ID] = clean
+			}
+		}
+	}
 	g.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if opts.geoHeader != "" {
 			w.Header().Set("X-Aiven-Inference-Geo", opts.geoHeader)
@@ -76,7 +96,14 @@ func newCatalogMockGateway(t *testing.T, opts catalogGatewayOpts) *catalogMockGa
 		g.probes = append(g.probes, recordedProbe{path: r.URL.Path, model: modelID, budget: budget})
 		g.mu.Unlock()
 
-		if (models.Model{Alias: modelID}).IsNonChat() {
+		typ, listed := types[modelID]
+		if listed && typ != "chat" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"model_type_mismatch","message":"model is of type ` +
+				typ + `"}}`))
+			return
+		}
+		if !listed && (models.Model{Alias: modelID}).IsNonChat() {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"message":"model does not support chat completions"}}`))
 			return

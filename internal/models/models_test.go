@@ -112,6 +112,122 @@ func TestModelIsNonChat(t *testing.T) {
 	}
 }
 
+func TestModelTypeOverridesAliasInference(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		model models.Model
+		want  bool
+	}{
+		{"embedding", models.Model{Alias: "a-vectorizer", Type: new("embedding")}, true},
+		{"rerank over a curated alias", models.Model{Alias: "gpt-6.2-sol", Type: new("rerank")}, true},
+		{"decision", models.Model{Alias: "clef-router", Type: new("decision")}, true},
+		{"chat", models.Model{Alias: "z-custom-chat", Type: new("chat")}, false},
+		{"chat in any case", models.Model{Alias: "z-custom-chat", Type: new(" CHAT ")}, false},
+		{"chat over an embed alias", models.Model{Alias: "x-embed", Type: new("chat")}, false},
+		{"omitted, embedding alias", models.Model{Alias: "qwen3-embedding-8b"}, true},
+		{"omitted, chat alias", models.Model{Alias: "a-vectorizer"}, false},
+		{
+			"listed empty, chat alias falls back",
+			models.Model{Alias: "z-custom-chat", Type: new("")},
+			false,
+		},
+		{
+			"listed blank, chat alias falls back",
+			models.Model{Alias: "z-custom-chat", Type: new("  ")},
+			false,
+		},
+		{
+			"listed empty, embedding alias falls back",
+			models.Model{Alias: "qwen3-embedding-8b", Type: new("")},
+			true,
+		},
+		{"listed unknown", models.Model{Alias: "z-custom-chat", Type: new("vision")}, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.model.IsNonChat(); got != tc.want {
+				t.Errorf("%+v.IsNonChat() = %v, want %v", tc.model, got, tc.want)
+			}
+		})
+	}
+}
+
+// FindChat resolves saved, picked and configured aliases: a granted non-chat model is not found.
+func TestFindChatRejectsGrantedNonChatModels(t *testing.T) {
+	t.Parallel()
+
+	table := []models.Model{
+		{Alias: "a-vectorizer", Type: new("embedding")},
+		{Alias: "b-sorter", Type: new("rerank")},
+		{Alias: "c-rules", Type: new("decision")},
+		{Alias: "d-blank", Type: new("")},
+		{Alias: "e-blank-embedding", Type: new("")},
+		{Alias: "qwen3-embedding-8b"},
+		{Alias: "z-custom-chat", Type: new("chat")},
+		{Alias: "y-legacy"},
+	}
+	for _, tc := range []struct {
+		alias string
+		want  bool
+	}{
+		{"a-vectorizer", false},
+		{"b-sorter", false},
+		{"c-rules", false},
+		{"d-blank", true},
+		{"e-blank-embedding", false},
+		{"qwen3-embedding-8b", false},
+		{"not-granted", false},
+		{"z-custom-chat", true},
+		{"y-legacy", true},
+	} {
+		if m, ok := models.FindChat(table, tc.alias); ok != tc.want || (ok && m.Alias != tc.alias) {
+			t.Errorf("FindChat(%q) = %+v, %v; want found = %v", tc.alias, m, ok, tc.want)
+		}
+		if _, ok := models.Find(table, tc.alias); ok != (tc.alias != "not-granted") {
+			t.Errorf("Find(%q) found = %v; Find must still see every granted model", tc.alias, ok)
+		}
+	}
+}
+
+// A curated alias the catalogue types as non-chat is never chosen as a default or preset main.
+func TestDefaultsSkipModelsTypedNonChat(t *testing.T) {
+	t.Parallel()
+
+	table := []models.Model{
+		{Alias: "a-vectorizer", Type: new("embedding")},
+		{Alias: "claude-sonnet-5-5", Type: new("embedding")},
+		{Alias: "gpt-6.2-sol", Type: new("rerank")},
+		{Alias: "deepseek-v4.1", Type: new("decision")},
+		{Alias: "z-custom-chat", Type: new("chat")},
+	}
+	for name, got := range map[string]string{
+		"FirstAlias":        models.FirstAlias(table),
+		"SonnetOrFirst":     models.SonnetOrFirst(table),
+		"CodexOrFirst":      models.CodexOrFirst(table),
+		"OpenWeightOrFirst": models.OpenWeightOrFirst(table),
+		"DefaultAlias":      models.DefaultAlias(table, "claude-"),
+	} {
+		if got != "z-custom-chat" {
+			t.Errorf("%s = %q, want z-custom-chat", name, got)
+		}
+	}
+	for _, id := range []models.PresetID{models.PresetOpenAI, models.PresetOpenWeight} {
+		if p, ok := models.FindPreset(table, id); ok {
+			t.Errorf("FindPreset(%s) = %+v, want none", id, p)
+		}
+	}
+	if p, ok := models.FindPreset(table, models.PresetAnthropic); ok && p.Main != "z-custom-chat" {
+		t.Errorf("FindPreset(Anthropic).Main = %q, want z-custom-chat or no preset", p.Main)
+	}
+	if tiers := models.AnthropicTiers(table); tiers.Sonnet != "" {
+		t.Errorf("AnthropicTiers.Sonnet = %q, want \"\"", tiers.Sonnet)
+	}
+}
+
 func TestDefaultsSkipEmbeddingAndRerankerModels(t *testing.T) {
 	t.Parallel()
 
@@ -156,11 +272,19 @@ func TestDefaultsSkipEmbeddingAndRerankerModels(t *testing.T) {
 		}
 	})
 
-	t.Run("non-chat only table still returns a non-empty fallback", func(t *testing.T) {
+	t.Run("non-chat only table has no chat default", func(t *testing.T) {
 		t.Parallel()
 		table := modelList("qwen3-reranker-8b", "qwen3-embedding-8b")
-		if got := models.FirstAlias(table); got != "qwen3-embedding-8b" {
-			t.Errorf("FirstAlias = %q, want qwen3-embedding-8b", got)
+		for name, got := range map[string]string{
+			"FirstAlias":        models.FirstAlias(table),
+			"FirstNotIn":        models.FirstNotIn(table),
+			"SonnetOrFirst":     models.SonnetOrFirst(table),
+			"CodexOrFirst":      models.CodexOrFirst(table),
+			"OpenWeightOrFirst": models.OpenWeightOrFirst(table),
+		} {
+			if got != "" {
+				t.Errorf("%s = %q, want \"\"", name, got)
+			}
 		}
 	})
 

@@ -31,8 +31,11 @@ type Model struct {
 	Provider string
 	// BillingSource identifies who bills usage; empty defaults to BillingSourceAiven.
 	BillingSource BillingSource
-	InUSD1M       *float64
-	OutUSD1M      *float64
+	// Type is the catalogue's model type (chat, embedding, rerank or decision); nil when the entry
+	// omits the field or sends null or an empty string, so IsNonChat falls back to alias inference.
+	Type     *string
+	InUSD1M  *float64
+	OutUSD1M *float64
 	// CacheReadUSD1M and CacheWriteUSD1M price prompt-cache reads and writes per million tokens.
 	CacheReadUSD1M, CacheWriteUSD1M *float64
 	Context                         *int
@@ -60,6 +63,16 @@ func Find(ms []Model, alias string) (Model, bool) {
 	return Model{}, false
 }
 
+// FindChat returns the model with alias when it can serve chat. Coding commands resolve every
+// saved, picked or configured alias through it, so a granted embedding, rerank or decision model
+// stays listed but is never chosen for or probed by a chat harness.
+func FindChat(ms []Model, alias string) (Model, bool) {
+	if m, ok := Find(ms, alias); ok && !m.IsNonChat() {
+		return m, true
+	}
+	return Model{}, false
+}
+
 // FirstGranted returns the first of aliases the table grants, or "".
 func FirstGranted(ms []Model, aliases ...string) string {
 	for _, a := range aliases {
@@ -83,6 +96,7 @@ func DefaultAlias(ms []Model, prefix string) string {
 // SonnetOrFirst returns the first granted Anthropic-owned Sonnet, else the Anthropic, OpenAI, Gemini or Open-weight
 // preference order, else FirstAlias.
 func SonnetOrFirst(ms []Model) string {
+	ms = chatModels(ms)
 	if a := FirstGranted(
 		claudeModels(ms),
 		"claude-sonnet-5-5",
@@ -107,6 +121,7 @@ func SonnetOrFirst(ms []Model) string {
 
 // CodexOrFirst returns the preferred OpenAI non-gpt-oss alias when granted, else SonnetOrFirst.
 func CodexOrFirst(ms []Model) string {
+	ms = chatModels(ms)
 	if a := openAIMain(ms); a != "" {
 		return a
 	}
@@ -123,17 +138,12 @@ func FirstNotIn(ms []Model, used ...string) string {
 	return FirstAlias(ms)
 }
 
-// FirstAlias returns the first non-router chat alias in sorted order, else the router when granted,
-// else the first alias in sorted order; "" when empty.
+// FirstAlias returns the first non-router chat alias in sorted order, else the router when granted;
+// "" when ms holds no chat-capable model.
 func FirstAlias(ms []Model) string {
-	sorted := Sorted(ms)
+	sorted := Sorted(chatModels(ms))
 	for _, m := range sorted {
-		if m.Alias != Router && !m.IsNonChat() {
-			return m.Alias
-		}
-	}
-	for _, m := range sorted {
-		if m.Alias == Router {
+		if m.Alias != Router {
 			return m.Alias
 		}
 	}
@@ -143,10 +153,23 @@ func FirstAlias(ms []Model) string {
 	return ""
 }
 
-// IsNonChat reports whether m's alias names an embedding, reranker or SystemOne decision model
-// (such as clef), which cannot serve chat or coding completions and must not be chosen as a
-// default or protocol-check representative.
+// chatModels is ms without the models IsNonChat rejects. Every default and protocol-check pick
+// goes through it, so a curated alias the catalogue types as non-chat is never chosen.
+func chatModels(ms []Model) []Model {
+	return slices.DeleteFunc(slices.Clone(ms), Model.IsNonChat)
+}
+
+// IsNonChat reports whether m cannot serve chat or coding completions and must not be chosen as a
+// default or protocol-check representative. A non-empty listed type decides: the gateway refuses
+// every non-chat type on its chat endpoints. Entries whose type is omitted, null, or blank fall
+// back to checking whether the alias names an embedding, reranker, or SystemOne decision model
+// (such as clef).
 func (m Model) IsNonChat() bool {
+	if m.Type != nil {
+		if t := strings.TrimSpace(*m.Type); t != "" {
+			return !strings.EqualFold(t, "chat")
+		}
+	}
 	for _, tok := range strings.FieldsFunc(strings.ToLower(m.Alias), func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	}) {
