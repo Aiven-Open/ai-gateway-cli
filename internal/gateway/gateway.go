@@ -175,17 +175,18 @@ type Client struct {
 type modelEntry struct {
 	ID string `json:"id"`
 	// OwnedBy is the OpenAI-shaped owner; the gateway fills it from the model's creator.
-	OwnedBy       string   `json:"owned_by"`
-	Provider      string   `json:"provider"`
-	DisplayName   string   `json:"display_name"`
-	BillingSource string   `json:"billing_source"`
-	Context       *float64 `json:"context_window_tokens"`
-	MaxInput      *float64 `json:"max_input_tokens"`
-	MaxOut        *float64 `json:"max_output_tokens"`
-	InUSD1M       *float64 `json:"input_usd_per_million_tokens"`
-	OutUSD1M      *float64 `json:"output_usd_per_million_tokens"`
-	CacheRead     *float64 `json:"cache_read_usd_per_million_tokens"`
-	CacheWrite    *float64 `json:"cache_write_usd_per_million_tokens"`
+	OwnedBy       string          `json:"owned_by"`
+	Provider      string          `json:"provider"`
+	DisplayName   string          `json:"display_name"`
+	BillingSource string          `json:"billing_source"`
+	Type          json.RawMessage `json:"type"`
+	Context       *float64        `json:"context_window_tokens"`
+	MaxInput      *float64        `json:"max_input_tokens"`
+	MaxOut        *float64        `json:"max_output_tokens"`
+	InUSD1M       *float64        `json:"input_usd_per_million_tokens"`
+	OutUSD1M      *float64        `json:"output_usd_per_million_tokens"`
+	CacheRead     *float64        `json:"cache_read_usd_per_million_tokens"`
+	CacheWrite    *float64        `json:"cache_write_usd_per_million_tokens"`
 }
 
 // Models fetches every model the gateway lists for key.
@@ -513,6 +514,7 @@ func decode(r io.Reader) ([]models.Model, error) {
 			Name:            label(e.DisplayName),
 			Provider:        label(e.Provider),
 			BillingSource:   parseBillingSource(e.BillingSource),
+			Type:            modelType(e.Type),
 			InUSD1M:         price(e.InUSD1M),
 			OutUSD1M:        price(e.OutUSD1M),
 			CacheReadUSD1M:  price(e.CacheRead),
@@ -523,6 +525,26 @@ func decode(r io.Reader) ([]models.Model, error) {
 		})
 	}
 	return out, nil
+}
+
+// modelType is an entry's listed type, lower-cased, or nil when the entry omits the field or sends
+// null or an empty string (allowing alias fallback for partial or older catalogues). A non-string
+// value (such as a number or object) is treated as an unrecognized non-chat type rather than falling
+// back to alias inference.
+func modelType(raw json.RawMessage) *string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	s, ok := decodeJSONString(trimmed)
+	if !ok {
+		return new("invalid")
+	}
+	clean := strings.ToLower(label(s))
+	if clean == "" {
+		return nil
+	}
+	return new(clean)
 }
 
 // label keeps catalogue text meant only for display, dropping control characters so a hostile entry cannot move the

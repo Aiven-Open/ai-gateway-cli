@@ -54,6 +54,10 @@ func claudeMenu(
 	}
 	recommended := claude.RecommendedSelection(table)
 	main, _ := recommended.ResolveMain(table)
+	chatCount := 0
+	for _, g := range claudeModelGroups(table) {
+		chatCount += len(g.Models)
+	}
 	return title, append(
 		items,
 		modelMenuItem{
@@ -62,9 +66,20 @@ func claudeMenu(
 		},
 		modelMenuItem{custom: true, option: option{
 			label:  "Choose models",
-			detail: fmt.Sprintf("pick from %d granted models", len(table)),
+			detail: fmt.Sprintf("pick from %d granted models", chatCount),
 		}},
 	)
+}
+
+// claudeModelGroups are the chat-capable models Claude Code's Choose models picker offers, grouped by vendor.
+func claudeModelGroups(table []models.Model) []models.Group {
+	chat := make([]models.Model, 0, len(table))
+	for _, m := range table {
+		if !m.IsNonChat() {
+			chat = append(chat, m)
+		}
+	}
+	return models.Grouped(chat)
 }
 
 // ungrantedItems is the title and the first menu items for a configured model the key does not grant: Keep
@@ -229,7 +244,7 @@ func pickClaudeModels(
 ) ([]string, error) {
 	var aliases []string
 	var flat []models.Model
-	for _, g := range models.Grouped(table) {
+	for _, g := range claudeModelGroups(table) {
 		for _, m := range g.Models {
 			aliases, flat = append(aliases, m.Alias), append(flat, m)
 		}
@@ -313,7 +328,7 @@ func pickClaudeModelsPlain(
 	p.ui.line(2, "Choose models for Claude Code:")
 	p.ui.note(2, note)
 	p.ui.note(2, fmt.Sprintf(claudeAdHocNote, p.cmd))
-	printGroupedModels(p, models.Grouped(table))
+	printGroupedModels(p, claudeModelGroups(table))
 	if len(kept) > 0 {
 		p.ui.line(2, claudeKeptNote+safe(strings.Join(kept, ", ")))
 	}

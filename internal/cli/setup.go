@@ -1060,18 +1060,52 @@ func maskKey(key string) string {
 	return prefix + "…" + key[len(key)-4:]
 }
 
-// fetchCatalogue lists the key's models, using a live spinner on styled terminals and durable announcement in plain mode.
+// errNoChatModels is a catalogue of only embedding, rerank or decision models, which no harness can
+// use. It matches gateway.ErrNoModels so key replacement and login hints treat both alike.
+var errNoChatModels error = noChatModelsError{}
+
+type noChatModelsError struct{}
+
+func (noChatModelsError) Error() string { return "key grants no chat models" }
+
+func (noChatModelsError) Is(target error) bool { return target == gateway.ErrNoModels }
+
+// chatCatalogue lists the key's models and refuses a catalogue without a chat-capable model.
+func chatCatalogue(ctx context.Context, gw gateway.Client, key string) ([]models.Model, error) {
+	table, err := gw.Models(ctx, key)
+	if err == nil && models.FirstAlias(table) == "" {
+		return nil, errNoChatModels
+	}
+	return table, err
+}
+
+// fetchCatalogue lists the key's models for a coding command, refusing a catalogue without a chat model.
 func fetchCatalogue(
 	ctx context.Context,
 	gw gateway.Client,
 	key string,
 	p presenter,
 ) ([]models.Model, error) {
+	return retrieveModels(p, func() ([]models.Model, error) { return chatCatalogue(ctx, gw, key) })
+}
+
+// listCatalogue lists every model the key grants, whatever its type, for the read-only models command.
+func listCatalogue(
+	ctx context.Context,
+	gw gateway.Client,
+	key string,
+	p presenter,
+) ([]models.Model, error) {
+	return retrieveModels(p, func() ([]models.Model, error) { return gw.Models(ctx, key) })
+}
+
+// retrieveModels runs list, using a live spinner on styled terminals and durable announcement in plain mode.
+func retrieveModels(p presenter, list func() ([]models.Model, error)) ([]models.Model, error) {
 	if p.ui.color {
 		var table []models.Model
 		err := p.ui.runWithProgress(p.ui.railPrefix(), "Retrieving available models…", func() error {
 			var e error
-			table, e = gw.Models(ctx, key)
+			table, e = list()
 			return e
 		})
 		if err != nil {
@@ -1081,7 +1115,7 @@ func fetchCatalogue(
 		return table, nil
 	}
 	p.begin("Retrieving available models")
-	table, err := gw.Models(ctx, key)
+	table, err := list()
 	if err != nil {
 		p.failed(gatewayCategory(err))
 		return nil, err
@@ -1108,7 +1142,9 @@ func checkCandidate(
 	if err == nil {
 		return table, nil
 	}
-	if errors.Is(err, gateway.ErrNoModels) {
+	if errors.Is(err, errNoChatModels) {
+		p.ui.line(2, "That key grants no chat models; it is not used.")
+	} else if errors.Is(err, gateway.ErrNoModels) {
 		p.ui.line(2, "That key grants no models; it is not used.")
 	} else if rejected(err) {
 		p.ui.line(2, "The gateway refused that key; it is not used.")
@@ -1158,6 +1194,8 @@ func gatewayCategory(err error) string {
 		return "the upstream provider quota is exhausted"
 	case errors.Is(err, gateway.ErrBudgetExceeded):
 		return "the gateway budget is exceeded"
+	case errors.Is(err, errNoChatModels):
+		return "the key grants no chat models"
 	case errors.Is(err, gateway.ErrNoModels):
 		return "the key grants no models"
 	case errors.As(err, &unreachable) && unreachable.Timeout():

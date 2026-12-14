@@ -263,10 +263,19 @@ Both store explicit per-model protocols and base URLs. OMP uses ordinary
 API-key authentication and an explicit granted model list instead of
 provider discovery; rerun setup to refresh either tool's catalogue. All
 models returned by the gateway are retained in listings and catalogue
-configurations. Models whose id identifies them as embedding, reranker or
-decision (`clef`) models stay in listings and catalogues, but are skipped when
-choosing automatic defaults or protocol-check representatives whenever a
-chat-capable model is available. The gateway controls catalogue access; the launcher applies
+configurations, including embedding, rerank and decision models.
+
+Coding commands use only chat models. Automatic defaults, presets, saved
+model preferences, the `Custom model…` picker and protocol checks skip
+every other model, and `setup` refuses a Codex or Claude Code setting that
+selects one. `launch` likewise ignores a saved preference that names a
+non-chat model. A non-empty string `type` in `/v1/models` decides: `chat` is a
+chat model, and any other string or non-string value is not. Entries that omit
+`type` or send `null` or an empty string fall back to their id, which marks
+them non-chat when they name an embedding, reranker or decision (`clef`) model.
+`setup`, `login` and `launch` refuse a key that grants no chat model before
+any probe or write; `models` still lists that key's models. The gateway
+controls catalogue access; the launcher applies
 no public-model allowlist. Publisher and display names do not establish a
 protocol. GitHub Copilot CLI checks a granted representative on its one
 protocol, OpenAI Chat Completions. OpenCode sends Claude models over Anthropic

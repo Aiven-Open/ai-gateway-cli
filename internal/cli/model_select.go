@@ -29,7 +29,7 @@ func isLauncherPrefTool(tool string) bool {
 	return tool == "pi" || tool == "opencode" || tool == "omp" || tool == "copilot"
 }
 
-// grantedModelPref returns the persisted launcher alias for tool when it is still granted by table.
+// grantedModelPref returns the persisted launcher alias for tool when table still grants it as a chat model.
 func grantedModelPref(env config.Env, table []models.Model, tool string) string {
 	if !isLauncherPrefTool(tool) {
 		return ""
@@ -38,15 +38,15 @@ func grantedModelPref(env config.Env, table []models.Model, tool string) string 
 	if err != nil || pref == "" {
 		return ""
 	}
-	if _, ok := models.Find(table, pref); ok {
+	if _, ok := models.FindChat(table, pref); ok {
 		return pref
 	}
 	return ""
 }
 
 // effectiveToolSelection resolves the selection used for planning, review display, and protocol probes:
-// an explicit selection wins; otherwise for pi/opencode/omp/copilot, a granted persisted launcher preference is reused
-// so native defaults, review output, and probes stay aligned.
+// an explicit selection wins; otherwise for pi/opencode/omp/copilot, a persisted launcher preference that table grants
+// as a chat model is reused so native defaults, review output, and probes stay aligned.
 func effectiveToolSelection(
 	tool string,
 	table []models.Model,
@@ -56,7 +56,7 @@ func effectiveToolSelection(
 	if !sel.IsZero() || !isLauncherPrefTool(tool) || currentPref == "" {
 		return sel
 	}
-	if _, ok := models.Find(table, currentPref); ok {
+	if _, ok := models.FindChat(table, currentPref); ok {
 		return harness.ModelSelection{Model: currentPref}
 	}
 	return harness.ModelSelection{}
@@ -145,7 +145,7 @@ func configuredIn(
 		if model == "" {
 			return configuredModel{}
 		}
-		_, granted := models.Find(table, model)
+		_, granted := models.FindChat(table, model)
 		return configuredModel{
 			present: true,
 			granted: granted,
@@ -170,7 +170,7 @@ func configuredIn(
 			planned,
 		); err == nil &&
 			effAlias != "" {
-			_, granted := models.Find(table, effAlias)
+			_, granted := models.FindChat(table, effAlias)
 			if !granted {
 				return configuredModel{
 					present: true,
@@ -214,7 +214,7 @@ func configuredIn(
 			if err != nil || effective == "" || setting == "" {
 				continue
 			}
-			_, granted := models.Find(table, effective)
+			_, granted := models.FindChat(table, effective)
 			cur := configuredModel{
 				present: true,
 				granted: granted,
@@ -880,10 +880,11 @@ func selectMenuOption(
 	return 0, errors.New("no answer: expected model option number")
 }
 
+// customModelGroups are the models the Custom model… picker offers: every granted chat model but the router.
 func customModelGroups(table []models.Model) []models.Group {
 	var nonRouter []models.Model
 	for _, m := range table {
-		if m.Alias != models.Router {
+		if m.Alias != models.Router && !m.IsNonChat() {
 			nonRouter = append(nonRouter, m)
 		}
 	}
@@ -896,7 +897,7 @@ func customModelGroups(table []models.Model) []models.Group {
 func countCustomModels(table []models.Model) int {
 	n := 0
 	for _, m := range table {
-		if m.Alias != models.Router {
+		if m.Alias != models.Router && !m.IsNonChat() {
 			n++
 		}
 	}

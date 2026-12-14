@@ -56,13 +56,20 @@ func login(ctx context.Context, env config.Env, deps Deps) int {
 	return 0
 }
 
-// listModels writes the granted catalogue to stdout, grouped by owner or publisher; it changes nothing.
+// listModels writes the granted catalogue to stdout, grouped by owner or publisher; it changes nothing. It lists
+// embedding, rerank and decision models too, even when the key grants no chat model.
 func listModels(ctx context.Context, env config.Env, deps Deps) int {
 	p := newPresenter(env, deps, false)
 	p.ui.line(0, "Gateway: "+safe(env.BaseURL))
-	_, table, code := grantedModels(ctx, "", env, deps, p)
-	if code != 0 {
-		return code
+	key, err := storedKey(env)
+	if err != nil {
+		return fail(deps, err.Error())
+	} else if key == "" {
+		return fail(deps, "no key stored. Run: "+deps.command()+" login")
+	}
+	table, err := listCatalogue(ctx, deps.gateway(env.BaseURL), key, p)
+	if err != nil {
+		return failGateway(deps, err)
 	}
 	stdoutPlain := deps.Term.NoVT || deps.Term.StdoutNoVT
 	renderModels(

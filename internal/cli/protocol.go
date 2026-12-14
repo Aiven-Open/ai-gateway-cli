@@ -35,8 +35,25 @@ var errNotAttempted = errors.New("not attempted after authentication failure or 
 // nothing else and saves neither the key nor any tool.
 var errNotGranted = errors.New("which this key does not grant")
 
+// errNotChat is a configured model the key grants as an embedding, rerank or decision model. The gateway refuses it on
+// the chat endpoints the tool calls, so setup refuses it as it does an ungranted model.
+var errNotChat error = notChatError{}
+
+type notChatError struct{}
+
+func (notChatError) Error() string { return "which is not a chat model" }
+
+func (notChatError) Is(target error) bool { return target == errNotGranted }
+
+// notGranted explains why a configured model fails models.FindChat: the key does not grant it, or grants it as a
+// model that cannot serve chat.
 func notGranted(userHome, path, model string, table []models.Model) error {
+	m, granted := models.Find(table, model)
 	path, model = shortHomePath(userHome, path), shownModel(model)
+	if granted && m.IsNonChat() {
+		return fmt.Errorf("%s selects %s, %w; choose a chat model there (the models command lists "+
+			"the granted models), then rerun setup", path, model, errNotChat)
+	}
 	if alias := models.ProviderAlias(table, model); alias != "" {
 		return fmt.Errorf("%s selects %s, %w (try %s; the models command lists granted "+
 			"models), then update it or rerun setup interactively", path, model, errNotGranted, alias)
@@ -93,6 +110,9 @@ func toolChecks(
 			}
 		}
 		for _, alias := range []string{models.CodexOrFirst(table), models.SonnetOrFirst(table)} {
+			if alias == "" {
+				continue
+			}
 			byProtocol[models.ModelProtocol(alias)] = alias
 		}
 		if chosen != "" {
@@ -112,7 +132,7 @@ func toolChecks(
 			return nil, fmt.Errorf("read proposed Codex profile: %w", err)
 		}
 		alias, _ := cfg["model"].(string)
-		if _, granted := models.Find(table, alias); !granted {
+		if _, granted := models.FindChat(table, alias); !granted {
 			return nil, notGranted(env.UserHome, plan.Files[len(plan.Files)-1].Path, alias, table)
 		}
 		return []probeKey{{protocol: models.Responses, model: alias}}, nil
@@ -124,7 +144,7 @@ func toolChecks(
 			if err != nil {
 				return nil, fmt.Errorf("read proposed Claude settings: %w", err)
 			}
-			if _, granted := models.Find(table, alias); !granted {
+			if _, granted := models.FindChat(table, alias); !granted {
 				return nil, notGranted(env.UserHome, f.Path, alias, table)
 			}
 			planned[f.Path] = f.Data
@@ -151,12 +171,16 @@ func toolChecks(
 		if err != nil {
 			return nil, fmt.Errorf("read effective Claude settings: %w", err)
 		}
-		if _, granted := models.Find(table, alias); !granted {
+		if _, granted := models.FindChat(table, alias); !granted {
 			return nil, notGranted(env.UserHome, path, alias, table)
 		}
 		return claudePickChecks(env.UserHome, table, sel, path, append([]string{alias}, configured...))
 	case "opencode", "copilot":
 		model := cmp.Or(chosen, models.SonnetOrFirst(table))
+		if model == "" {
+			// The catalogue grants no chat-capable model; a probe would only be refused.
+			return nil, nil
+		}
 		protocol := models.ChatCompletions
 		// OpenCode sends Claude models over Messages and every other model over Chat Completions.
 		if tool == "opencode" && models.ModelProtocol(model) == models.Messages {
@@ -409,7 +433,7 @@ func claudePickChecks(
 ) ([]probeKey, error) {
 	var checks []probeKey
 	for _, m := range slices.Concat(aliases, sel.Models) {
-		if _, granted := models.Find(table, m); !granted {
+		if _, granted := models.FindChat(table, m); !granted {
 			return nil, notGranted(userHome, path, m, table)
 		}
 		if pk := (probeKey{protocol: models.Messages, model: m}); !slices.Contains(checks, pk) {

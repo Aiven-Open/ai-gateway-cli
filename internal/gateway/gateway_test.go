@@ -518,6 +518,57 @@ func TestModelsDecodesBillingSourceAndNullablePrices(t *testing.T) {
 	}
 }
 
+// Non-empty catalogue model types override alias names; entries that omit the field or send null
+// or an empty string decode as nil and fall back to alias inference.
+func TestModelsDecodesModelType(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[` +
+			`{"id":"a-vectorizer","type":"embedding"},` +
+			`{"id":"z-custom-chat","type":" Chat\u0007"},` +
+			`{"id":"legacy-entry"},` +
+			`{"id":"empty-type","type":""},` +
+			`{"id":"null-type","type":null},` +
+			`{"id":"null-embedding","type":null},` +
+			`{"id":"number-type","type":7}` +
+			`]}`))
+	}))
+	defer srv.Close()
+
+	ms, err := gateway.Client{HTTP: gateway.NewHTTPClient(), BaseURL: srv.URL}.Models(
+		t.Context(),
+		"sk",
+	)
+	if err != nil {
+		t.Fatalf("Models() error = %v", err)
+	}
+	tests := []struct {
+		alias, typ string
+		listed     bool
+		nonChat    bool
+	}{
+		{"a-vectorizer", "embedding", true, true},
+		{"z-custom-chat", "chat", true, false},
+		{"legacy-entry", "", false, false},
+		{"empty-type", "", false, false},
+		{"null-type", "", false, false},
+		{"null-embedding", "", false, true},
+		{"number-type", "invalid", true, true},
+	}
+	if len(ms) != len(tests) {
+		t.Fatalf("decoded %d models, want %d", len(ms), len(tests))
+	}
+	for i, tc := range tests {
+		m := ms[i]
+		if m.Alias != tc.alias || (m.Type != nil) != tc.listed ||
+			(m.Type != nil && *m.Type != tc.typ) || m.IsNonChat() != tc.nonChat {
+			t.Errorf("model %d = %+v (type listed %v), IsNonChat %v; want %s listed %v as %q, IsNonChat %v",
+				i, m, m.Type != nil, m.IsNonChat(), tc.alias, tc.listed, tc.typ, tc.nonChat)
+		}
+	}
+}
+
 func TestGatewayErrorClassification401403And429(t *testing.T) {
 	t.Parallel()
 
