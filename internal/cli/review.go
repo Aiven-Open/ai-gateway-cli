@@ -56,7 +56,7 @@ func reviewMenu(pending []pendingPreview, allowBack bool) (string, []option, []r
 	if allowBack {
 		opts, acts = append(opts, back), append(acts, actBack)
 	}
-	opts = append(opts, option{label: "Cancel", detail: "leave keys and files unchanged"})
+	opts = append(opts, option{label: "Cancel", detail: "skip the proposed changes"})
 	return title, opts, append(acts, actCancel)
 }
 

@@ -100,6 +100,11 @@ func applySnapshot(
 	if err != nil {
 		return harness.Plan{}, err
 	}
+	return attachSnapshot(plan, snapshot)
+}
+
+// attachSnapshot attaches the inspected baselines from the full read-only snapshot to a plan for the same tool.
+func attachSnapshot(plan, snapshot harness.Plan) (harness.Plan, error) {
 	byPath := make(map[string]harness.File, len(snapshot.Files))
 	for _, f := range snapshot.Files {
 		byPath[f.Path] = f

@@ -19,6 +19,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -26,7 +27,7 @@ import (
 )
 
 func isLauncherPrefTool(tool string) bool {
-	return tool == "pi" || tool == "opencode" || tool == "omp" || tool == "copilot"
+	return tool == "pi" || tool == "opencode" || tool == "omp" || tool == "copilot" || tool == "hermes"
 }
 
 // grantedModelPref returns the persisted launcher alias for tool when it is still granted by table.
@@ -45,8 +46,8 @@ func grantedModelPref(env config.Env, table []models.Model, tool string) string 
 }
 
 // effectiveToolSelection resolves the selection used for planning, review display, and protocol probes:
-// an explicit selection wins; otherwise for pi/opencode/omp/copilot, a granted persisted launcher preference is reused
-// so native defaults, review output, and probes stay aligned.
+// an explicit selection wins; otherwise for launcher-preference tools, a granted persisted launcher preference is
+// reused so native defaults, review output, and probes stay aligned.
 func effectiveToolSelection(
 	tool string,
 	table []models.Model,
@@ -277,6 +278,9 @@ func toolBadge(
 	case "omp":
 		_, err := omp.Ready(env.UserHome, env.BaseURL)
 		ready = err == nil
+	case "hermes":
+		_, err := hermes.Ready(env.UserHome, env.BaseURL)
+		ready = err == nil
 	case "claude":
 		ready = claude.Ready(env.UserHome, env.BaseURL) == nil
 	case "codex":
@@ -333,7 +337,7 @@ func resolvedToolModel(
 			}
 		}
 		return models.CodexOrFirst(table)
-	case "pi", "opencode", "omp", "copilot":
+	case "pi", "opencode", "omp", "copilot", "hermes":
 		return harness.AliasFor(table, sel)
 	}
 	return models.SonnetOrFirst(table)
@@ -596,7 +600,7 @@ func defaultToolPreviewModel(tool string, env config.Env, table []models.Model) 
 		return claude.DefaultModel(table)
 	case "codex":
 		return models.CodexOrFirst(table)
-	case "pi", "opencode", "omp", "copilot":
+	case "pi", "opencode", "omp", "copilot", "hermes":
 		if pref := grantedModelPref(env, table, tool); pref != "" {
 			return pref
 		}

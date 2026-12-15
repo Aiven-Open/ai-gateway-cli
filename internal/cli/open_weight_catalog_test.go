@@ -409,8 +409,8 @@ func TestSetupBareInteractiveOpenWeightCatalogs(t *testing.T) {
 				geoHeader: "eu",
 			})
 			s := newCatalogSession(t, gw).stdin("sk-la-public-org-key")
-			// Beat 1: all (all 5 harnesses); Beat 2: 1 (Recommended defaults); Beat 3: n (launch only); Review: y.
-			s.deps.Prompter = &scriptedPrompter{answers: []string{"all", "1", "n", "y"}}
+			// Beat 1: all; Hermes permission: y; Beat 2: 1 (Recommended defaults); Beat 3: n (launch only); Review: y.
+			s.deps.Prompter = &scriptedPrompter{answers: []string{"all", "y", "1", "n", "y"}}
 			r := s.run("setup", "--key-stdin", "--plain")
 			if r.code != 0 {
 				t.Fatalf("bare setup failed (exit %d):\n%s", r.code, r.stderr)
@@ -723,8 +723,9 @@ func TestSetupOpenWeightPresetAssignsFastTierWithoutDeepSeek(t *testing.T) {
 	t.Parallel()
 	gw := newCatalogMockGateway(t, catalogGatewayOpts{entries: openWeightNoDeepSeekEntries})
 	s := newCatalogSession(t, gw).stdin("sk-open-weight-no-ds")
-	// Bare setup: Beat 1 all tools, Beat 2 index 2 (Open-weight preset), Beat 3 no default, Review y.
-	s.deps.Prompter = &scriptedPrompter{answers: []string{"all", "2", "n", "y"}}
+	// Bare setup: Beat 1 all tools, Hermes permission y, Beat 2 index 2 (Open-weight preset), Beat 3 no default,
+	// Review y.
+	s.deps.Prompter = &scriptedPrompter{answers: []string{"all", "y", "2", "n", "y"}}
 	r := s.run("setup", "--key-stdin", "--plain")
 	if r.code != 0 {
 		t.Fatalf("bare setup failed (exit %d):\n%s", r.code, r.stderr)

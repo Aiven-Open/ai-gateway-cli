@@ -22,6 +22,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -79,6 +80,22 @@ var setupTools = map[string]struct {
 		"claude",
 		[]string{"CLAUDE_CONFIG_DIR"},
 	},
+	"hermes": {
+		userConfig(hermes.Setup),
+		func(_ config.Env, t []models.Model, sel harness.ModelSelection) string {
+			return modelCommand(
+				runtime.GOOS,
+				"hermes --provider "+hermes.Provider+" -m ",
+				hermes.ModelFor(t, sel),
+			)
+		},
+		"hermes",
+		[]string{
+			"HERMES_HOME", "HERMES_DATA_DIR_SUFFIX", "HERMES_MANAGED_DIR",
+			"HERMES_CONFIG_BACKEND", "HERMES_IGNORE_USER_CONFIG", "HERMES_MANAGED",
+			"HERMES_TUI_GATEWAY_URL", "HERMES_SAFE_MODE",
+		},
+	},
 	"omp": {
 		userConfig(omp.Setup),
 		func(_ config.Env, t []models.Model, sel harness.ModelSelection) string {
@@ -129,16 +146,24 @@ func userConfig(
 		asDefault bool,
 		sel harness.ModelSelection,
 	) (harness.Plan, error) {
-		return prepare(
-			harness.Input{
-				Table:      t,
-				BaseURL:    env.BaseURL,
-				UserHome:   env.UserHome,
-				ConfigHome: env.ConfigHome,
-				Default:    asDefault,
-				Selection:  sel,
-			},
-		)
+		return prepare(setupInput(env, t, asDefault, sel))
+	}
+}
+
+// setupInput is the harness input a setup target plans from.
+func setupInput(
+	env config.Env,
+	table []models.Model,
+	asDefault bool,
+	sel harness.ModelSelection,
+) harness.Input {
+	return harness.Input{
+		Table:      table,
+		BaseURL:    env.BaseURL,
+		UserHome:   env.UserHome,
+		ConfigHome: env.ConfigHome,
+		Default:    asDefault,
+		Selection:  sel,
 	}
 }
 
@@ -220,6 +245,10 @@ type setupTarget struct {
 	badge        string
 	preflightErr error
 	missing      bool
+	// reviewed is the effective Hermes view the review was planned from; commit compares it with a fresh one.
+	reviewed hermes.Inspection
+	// deferred means the binary may have side effects, so its snapshot waits for the user's approval.
+	deferred bool
 }
 
 type setupSession struct {
@@ -275,14 +304,7 @@ func (s *setupSession) execute() int {
 		t := s.preflightTool(s.opts.tool)
 		s.run.targets = []*targetOutcome{t.out}
 		if t.preflightErr != nil {
-			if t.missing {
-				t.out.status = statusMissing
-			} else {
-				t.out.status = statusFailed
-			}
-			t.out.reason = t.preflightErr.Error()
-			_ = fail(s.deps, t.out.tool+": "+t.preflightErr.Error())
-			return s.run.finish()
+			return s.failNamed(t)
 		}
 		s.candidates = []*setupTarget{t}
 		s.selected = []*setupTarget{t}
@@ -320,8 +342,22 @@ func (s *setupSession) execute() int {
 	s.table = table
 	s.run.table = table
 
-	// Step 3: Populate read-only baselines and live Beat 1 badges for every candidate.
+	// Step 3: Obtain permission for a binary with side effects, then populate read-only baselines and live Beat 1
+	// badges for every candidate.
+	if s.opts.tool != "" {
+		if err := s.authorizeDeferred(s.candidates); err != nil {
+			if errors.Is(err, errHermesConsent) {
+				return fail(s.deps, err.Error())
+			}
+			return s.run.cancelAfterKey(s.deps, s.table, err)
+		}
+	}
 	s.inspectCandidates()
+	if s.opts.tool != "" {
+		if t := s.candidates[0]; t.preflightErr != nil {
+			return s.failNamed(t)
+		}
+	}
 
 	// Step 4: Reversible 3-Beat + Review loop.
 	approved, exitCode, done := s.runBeats()
@@ -351,9 +387,18 @@ func (s *setupSession) preflightTool(tool string) *setupTarget {
 			tool,
 		)
 	}
-	if err == nil {
-		t.snapshot, t.nativeErr, err = prepareSnapshot(s.env, tool)
+	if err != nil {
+		t.preflightErr = err
+		t.badge = "! config error"
+		return t
 	}
+	if tool == "hermes" {
+		// `hermes config path` may prepare its runtime on first use, so the snapshot waits for consent.
+		t.deferred = true
+		t.badge = "checks after selection"
+		return t
+	}
+	t.snapshot, t.nativeErr, err = prepareSnapshot(s.env, tool)
 	if err != nil {
 		t.preflightErr = err
 		t.badge = "! config error"
@@ -361,35 +406,48 @@ func (s *setupSession) preflightTool(tool string) *setupTarget {
 	return t
 }
 
+// failNamed ends a named setup run whose only tool cannot be inspected.
+func (s *setupSession) failNamed(t *setupTarget) int {
+	if t.missing {
+		t.out.status = statusMissing
+	} else {
+		t.out.status = statusFailed
+	}
+	t.out.reason = t.preflightErr.Error()
+	_ = fail(s.deps, t.out.tool+": "+t.preflightErr.Error())
+	return s.run.finish()
+}
+
 func (s *setupSession) inspectCandidates() {
 	for _, t := range s.candidates {
-		if t.preflightErr != nil {
+		if t.preflightErr != nil || t.deferred {
 			continue
 		}
-		plan0, err := applySnapshot(
-			s.env,
-			s.table,
-			t.out.tool,
-			false,
-			t.snapshot,
-			harness.ModelSelection{},
-		)
-		if err != nil {
-			t.preflightErr = err
-			t.badge = "! config error"
-			if slices.Contains(s.selected, t) {
-				t.out.status, t.out.reason = statusFailed, err.Error()
-				_ = fail(s.deps, t.out.tool+": "+err.Error())
-			}
-			continue
-		}
-		t.plan = plan0
-		t.nativeFile = nativeFileOf(t.snapshot, plan0)
-		t.existing = inspectConfiguredModel(t.out.tool, s.env, s.table, t.snapshot, plan0)
-		t.badge = toolBadge(t.out.tool, s.env, t.existing)
-		if t.existing.overridden() {
-			t.out.note = projectOverrideNote(s.env, s.p.cmd, t.existing)
-		}
+		s.inspectTarget(t)
+	}
+}
+
+// inspectTarget plans the target from its prepared snapshot and records its badge and configured model.
+func (s *setupSession) inspectTarget(t *setupTarget) {
+	plan0, err := applySnapshot(
+		s.env,
+		s.table,
+		t.out.tool,
+		false,
+		t.snapshot,
+		harness.ModelSelection{},
+	)
+	if err != nil {
+		t.preflightErr = err
+		t.badge = "! config error"
+		return
+	}
+	t.plan = plan0
+	t.nativeFile = nativeFileOf(t.snapshot, plan0)
+	t.existing = inspectConfiguredModel(t.out.tool, s.env, s.table, t.snapshot, plan0)
+	t.badge = toolBadge(t.out.tool, s.env, t.existing)
+	if t.existing.overridden() {
+		t.out.note = projectOverrideNote(s.env, s.p.cmd, t.existing)
 	}
 }
 
@@ -436,6 +494,16 @@ func (s *setupSession) runBeats() (approved []approvedWrite, exitCode int, done 
 				// Reset per-selection state cleanly on re-entry.
 				t.out.status = statusPending
 				t.out.reason = ""
+				s.selected = append(s.selected, t)
+				s.run.targets = append(s.run.targets, t.out)
+				// A binary with side effects is prepared only after its approval, which is reused on backtracking.
+				deferred := t.deferred
+				if err := s.authorizeDeferred([]*setupTarget{t}); err != nil {
+					return nil, s.run.cancelAfterKey(s.deps, s.table, err), true
+				}
+				if deferred && t.preflightErr == nil {
+					s.inspectTarget(t)
+				}
 				if t.preflightErr != nil {
 					if t.missing {
 						t.out.status = statusMissing
@@ -445,8 +513,6 @@ func (s *setupSession) runBeats() (approved []approvedWrite, exitCode int, done 
 					t.out.reason = t.preflightErr.Error()
 					_ = fail(s.deps, t.out.tool+": "+t.preflightErr.Error())
 				}
-				s.selected = append(s.selected, t)
-				s.run.targets = append(s.run.targets, t.out)
 			}
 			for tool := range s.modelDraft {
 				if !prevPicked[tool] {
@@ -510,19 +576,36 @@ func (s *setupSession) runBeats() (approved []approvedWrite, exitCode int, done 
 					t.currentPref = pref
 				}
 				t.planSel = effectiveToolSelection(t.out.tool, s.table, t.out.selection, t.currentPref)
-				plan, err := applySnapshot(
-					s.env,
-					s.table,
-					t.out.tool,
-					t.out.asDefault,
-					t.snapshot,
-					t.planSel,
-				)
+				var plan harness.Plan
+				var reviewed hermes.Inspection
+				var err error
+				if t.out.tool == "hermes" {
+					// One inspection produces both the plan and the view commit rechecks, so drift cannot slip
+					// between them unvalidated.
+					plan, reviewed, err = hermes.SetupInspected(
+						setupInput(s.env, s.table, t.out.asDefault, t.planSel),
+					)
+					if err == nil {
+						plan, err = attachSnapshot(plan, t.snapshot)
+					}
+				} else {
+					plan, err = applySnapshot(
+						s.env,
+						s.table,
+						t.out.tool,
+						t.out.asDefault,
+						t.snapshot,
+						t.planSel,
+					)
+				}
 				if err != nil {
 					t.out.status, t.out.reason = statusFailed, err.Error()
 					continue
 				}
 				t.plan = plan
+				if t.out.tool == "hermes" {
+					t.reviewed = reviewed
+				}
 				if t.out.tool == "opencode" && len(plan.Files) > 0 {
 					t.out.nativeModel = opencode.NativeModel(plan.Files[0].Data)
 					t.out.nativeFile = filepath.Base(plan.Files[0].Path)
@@ -791,6 +874,9 @@ func (s *setupSession) refuseUngranted(eligible []*setupTarget, err error) int {
 }
 
 func (s *setupSession) commitApproved(approved []approvedWrite) int {
+	if err := s.recheckHermes(); err != nil {
+		return fail(s.deps, err.Error())
+	}
 	// Populate resolvedModel for ready targets (including unchanged ones).
 	for _, t := range s.selected {
 		if t.preflightErr == nil {
@@ -826,6 +912,26 @@ func (s *setupSession) commitApproved(approved []approvedWrite) int {
 		}
 	}
 	return s.saveKeyLast(approved)
+}
+
+// recheckHermes inspects each selected Hermes target again at the write boundary. The approved plan and any key save
+// were decided from the reviewed settings, so an active-profile switch, a managed-settings change or a new stored
+// credential since then must refuse before anything is written. A target the review left out is not checked.
+func (s *setupSession) recheckHermes() error {
+	for _, t := range s.selected {
+		if t.out.tool != "hermes" || t.preflightErr != nil {
+			continue
+		}
+		switch t.out.status {
+		case statusPending, statusUnchanged:
+		default:
+			continue
+		}
+		if err := t.reviewed.Recheck(s.env.BaseURL); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // saveKeyLast saves the run's key after the tool files, so a run that configures nothing leaves the key file as it

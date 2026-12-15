@@ -107,6 +107,9 @@ type Plan struct {
 	Argv     []string
 	Env      []string
 	Warnings []string
+	// RetainedModel is the harness's existing default model that setup keeps, or "" when setup replaces it or has
+	// none. Only setup knows that choice, so it travels on the plan.
+	RetainedModel string
 }
 
 // IsModelOrMetaFlag reports whether arg is a model/provider override or help/version flag.

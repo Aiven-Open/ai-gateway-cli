@@ -2,8 +2,8 @@
 
 # aiven-ai-gateway
 
-Configure and launch Claude Code, Codex, GitHub Copilot CLI, Pi, OpenCode or
-OMP against Aiven AI Gateway.
+Configure and launch Claude Code, Codex, GitHub Copilot CLI, Pi, OpenCode,
+OMP or Hermes Agent against Aiven AI Gateway.
 
 ## Install
 
@@ -61,8 +61,8 @@ Arrow keys or `j`/`k` move, `Space` toggles (`a` toggles all), `/` filters,
 or file. When no supported harness is found on `PATH`, bare `setup` prints
 install hints and `avn-aig login` without asking for a key. Bare
 `launch` opens a single-select list of installed harnesses. Without a
-terminal, pass the harness name (`claude`, `codex`, `copilot`, `pi`, `opencode`
-or `omp`).
+terminal, pass the harness name (`claude`, `codex`, `copilot`, `pi`,
+`opencode`, `omp` or `hermes`).
 
 Pass `--plain` on `setup` or `launch`, or set a nonempty `NO_COLOR` or
 `TERM=dumb`, to use numbered line prompts without colour, spinners or cursor
@@ -106,6 +106,7 @@ configuration files:
 | Pi | Aiven provider in `~/.pi/agent/models.json` | `pi --model aiven/<alias>` |
 | OpenCode | Aiven provider in `~/.config/opencode/opencode.json`, or `opencode.jsonc` when it exists; `$XDG_CONFIG_HOME/opencode` when set | `opencode` (when default); `opencode run -m aiven/<alias> ...` or, on OpenCode v2, `opencode mini -m aiven/<alias>` |
 | OMP | Aiven provider in `~/.omp/agent/models.yml` (or existing `models.yaml`) | `omp --model aiven/<alias>` |
+| Hermes Agent | Aiven provider in `~/.hermes/config.yaml` | `hermes --provider custom:aiven -m <alias>` |
 
 Pi and OMP copy catalogue prices when the input and output rates are valid
 and at least one input, output or cache rate is positive.
@@ -113,25 +114,26 @@ and at least one input, output or cache rate is positive.
 Setting Aiven as the default provider during `setup` also updates Claude's
 `~/.claude/settings.json`, Codex's top-level model/provider, GitHub Copilot
 CLI's `~/.copilot/settings.json`, Pi's `~/.pi/agent/settings.json`, OpenCode's
-`model`, or OMP's `modelRoles.default` in `~/.omp/agent/config.yml` (or existing
-`config.yaml`). Choosing launch-only keeps native defaults untouched; for
-GitHub Copilot CLI, Pi, OpenCode and OMP, `setup` persists your chosen default
+`model`, OMP's `modelRoles.default` in `~/.omp/agent/config.yml` (or existing
+`config.yaml`), or Hermes's `model.provider` and `model.default`. Choosing
+launch-only keeps native defaults untouched; for GitHub Copilot CLI, Pi,
+OpenCode, OMP and Hermes, `setup` persists your chosen default
 model per gateway in `~/.config/aiven/ai-gateway-models.json` (`0600`) so
 `avn-aig <tool>` injects it automatically for GitHub Copilot CLI, Pi, OMP,
-OpenCode `run`, and OpenCode v2 `mini` sessions (explicit `-- --model`/`-m`
-flags still override, ungranted persisted aliases fall back cleanly to the
-catalogue default, and interactive root `opencode` reads `model` from global
-`opencode.json` (or `opencode.jsonc`) because OpenCode v2 removed
-`-m`/`--model` on the root command, validating `aiven/<alias>` against the
-configured catalogue or printing a stderr note when a non-Aiven or unset native
-model is used).
+Hermes (without native arguments), OpenCode `run`, and OpenCode v2 `mini`
+sessions (explicit `-- --model`/`-m` flags still override, ungranted persisted
+aliases fall back cleanly to the catalogue default, and interactive root
+`opencode` reads `model` from global `opencode.json` (or `opencode.jsonc`)
+because OpenCode v2 removed `-m`/`--model` on the root command, validating
+`aiven/<alias>` against the configured catalogue or printing a stderr note
+when a non-Aiven or unset native model is used).
 
 Interactive `setup` offers curated presets (`Anthropic`, `OpenAI`,
 `Gemini`, `Open-weight`, filtered to models your key grants) and a
 searchable `Custom model…` picker; fresh Codex setup highlights `OpenAI`
 when the OpenAI preset is available (and uses the first choice when no
 preset matches). When no preset matches, Codex, GitHub Copilot CLI, Pi,
-OpenCode and OMP offer `Recommended defaults`, the catalogue's default model, before `Custom model…`.
+OpenCode, OMP and Hermes Agent offer `Recommended defaults`, the catalogue's default model, before `Custom model…`.
 Claude Code instead offers `Recommended defaults`
 and `Choose models`, plus `Keep current` when the key grants the configured model.
 `Choose models` takes any granted Claude models plus up to five models from
@@ -172,8 +174,11 @@ one configuration change is approved.
 - **Custom config-directory variables are refused:** `CODEX_HOME`,
   `PI_CODING_AGENT_DIR`, `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR`,
   `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `COPILOT_PROVIDERS_CONFIG`,
-  `COPILOT_PROVIDER_BASE_URL`, `OMP_PROFILE`, `PI_PROFILE`, `PI_CONFIG_DIR`
-  and relative `XDG_CONFIG_HOME` values are rejected; configure redirected
+  `COPILOT_PROVIDER_BASE_URL`, `OMP_PROFILE`, `PI_PROFILE`, `PI_CONFIG_DIR`,
+  `HERMES_HOME`, `HERMES_DATA_DIR_SUFFIX`, `HERMES_MANAGED_DIR`,
+  `HERMES_CONFIG_BACKEND`, `HERMES_IGNORE_USER_CONFIG`, `HERMES_MANAGED`,
+  `HERMES_TUI_GATEWAY_URL`, `HERMES_SAFE_MODE` and relative
+  `XDG_CONFIG_HOME` values are rejected; configure redirected
   installations manually.
 - **Pi `auth.json` overrides the key helper:** if `~/.pi/agent/auth.json`
   holds an `aiven` credential, `setup` and `launch` refuse until you remove
@@ -190,6 +195,15 @@ one configuration change is approved.
 - **OMP legacy JSON files:** without `models.yml`/`models.yaml`, existing
   legacy `models.json` or `settings.json` stops `setup`; run `omp` once so
   OMP migrates its files, then rerun `setup`.
+- **Hermes Agent with no provider of its own:** Hermes's classic CLI will not
+  chat until it has a usable provider. Make Aiven the default for Hermes in
+  `setup`, or run `hermes setup` first. `setup` says so when Hermes's
+  settings select no provider.
+- **Hermes Agent is asked for its configuration:** Setup asks permission
+  before running Hermes, because `hermes config path` and `hermes config get`
+  may prepare its runtime and write files on first use; `--yes` grants that
+  permission. The launch checks for a stored key first, then runs those
+  commands. Both stop when Hermes cannot answer.
 - **Extended Unix ACLs and legacy consoles:** atomic backups and
   replacements preserve POSIX mode bits on Unix and DACLs on Windows, not
   extended Unix ACLs (`chmod +a`, `setfacl`). Windows terminals enable
