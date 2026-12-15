@@ -107,6 +107,9 @@ configuration files:
 | OpenCode | Aiven provider in `~/.config/opencode/opencode.json`, or `opencode.jsonc` when it exists; `$XDG_CONFIG_HOME/opencode` when set | `opencode` (when default); `opencode run -m aiven/<alias> ...` or, on OpenCode v2, `opencode mini -m aiven/<alias>` |
 | OMP | Aiven provider in `~/.omp/agent/models.yml` (or existing `models.yaml`) | `omp --model aiven/<alias>` |
 
+Pi and OMP copy catalogue prices when the input and output rates are valid
+and at least one input, output or cache rate is positive.
+
 Setting Aiven as the default provider during `setup` also updates Claude's
 `~/.claude/settings.json`, Codex's top-level model/provider, GitHub Copilot
 CLI's `~/.copilot/settings.json`, Pi's `~/.pi/agent/settings.json`, OpenCode's

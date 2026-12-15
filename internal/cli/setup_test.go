@@ -89,6 +89,50 @@ func TestSetupConfirmsEnvironmentKeyBeforeAnyRequest(t *testing.T) {
 	}
 }
 
+func TestSetupWritesCostOnlyWithValidGatewayBaseRates(t *testing.T) {
+	t.Parallel()
+
+	for _, harness := range []string{"omp", "pi"} {
+		t.Run(harness, func(t *testing.T) {
+			t.Parallel()
+
+			s := newSession(t, newGatewayDouble(t)).loggedIn(keyCostRates)
+			if r := s.run("setup", harness, "--yes"); r.code != 0 {
+				t.Fatalf("setup: exit %d, stderr %q", r.code, r.stderr)
+			}
+			byID := map[string]map[string]any{}
+			if harness == "omp" {
+				provider := readYAML(t, s.ompModelsYML())["providers"].(map[string]any)["aiven"].(map[string]any)
+				for _, entry := range provider["models"].([]any) {
+					m := entry.(map[string]any)
+					byID[m["id"].(string)] = m
+				}
+			} else {
+				for _, m := range piModels(t, s) {
+					byID[m["id"].(string)] = m
+				}
+			}
+			for _, id := range []string{"negative-input", "negative-output"} {
+				m, ok := byID[id]
+				if !ok {
+					t.Fatalf("model %q is missing", id)
+				}
+				if cost, ok := m["cost"]; ok {
+					t.Errorf("%s cost = %v, want no cost block", id, cost)
+				}
+			}
+			got, err := json.Marshal(byID["zero-base"]["cost"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			const want = `{"cacheRead":0.1,"cacheWrite":0,"input":0,"output":0}`
+			if string(got) != want {
+				t.Errorf("zero-base cost = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestSetupResolvesChecksAndSavesKey(t *testing.T) {
 	hidden := "Paste your Aiven AI Gateway API key (hidden): "
 	envConsent := "Choose key option (Enter for 2): "
@@ -992,7 +1036,7 @@ func TestSetupKeepsOldKeyWhenAnotherToolFailsItsChecks(t *testing.T) {
 	if r := s.stdin(keyShort).run("setup", "--key-stdin", "--yes", "claude"); r.code != 0 {
 		t.Fatalf("first setup: exit %d, stderr %q", r.code, r.stderr)
 	}
-	s.deps.Prompter = &scriptedPrompter{answers: []string{"claude,opencode"}}
+	s.deps.Prompter = &scriptedPrompter{answers: []string{"claude,copilot"}}
 	r := s.stdin(keyBare).run("setup", "--key-stdin", "--yes")
 	if got := readOrEmpty(t, s.keyPath()); got != keyShort+"\n" {
 		t.Errorf("key file = %q, want %q; exit %d, stderr %q", got, keyShort+"\n", r.code, r.stderr)

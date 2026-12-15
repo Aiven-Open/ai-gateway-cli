@@ -21,13 +21,48 @@ import (
 )
 
 type model struct {
-	Name  string `json:"name"`
-	Limit *limit `json:"limit,omitempty"`
+	Name     string         `json:"name"`
+	Limit    *limit         `json:"limit,omitempty"`
+	Provider *modelProvider `json:"provider,omitempty"`
+}
+
+// modelProvider overrides the provider's package for one model; the model keeps the provider's
+// options, so it reaches the same gateway with the same key.
+type modelProvider struct {
+	NPM string `json:"npm"`
+}
+
+// messagesPackage serves a model over Anthropic Messages: it posts to baseURL + "/messages", and
+// OpenCode places prompt-cache breakpoints only on the protocols that lower them, which the
+// openai-compatible package does not.
+const messagesPackage = "@ai-sdk/anthropic"
+
+// modelPackage is the package OpenCode must use for alias, or "" for the provider's own.
+func modelPackage(alias string) string {
+	if models.ModelProtocol(alias) == models.Messages {
+		return messagesPackage
+	}
+	return ""
 }
 
 type limit struct {
 	Context int `json:"context"`
 	Output  int `json:"output"`
+}
+
+// fallbackOutput is the output budget OpenCode itself requests when a model's output limit is
+// unknown (OUTPUT_TOKEN_FALLBACK in its session/model-request.ts).
+const fallbackOutput = 32_000
+
+// outputLimit is m's output limit, else fallbackOutput within a quarter of its window. OpenCode
+// requires both limits together: without them v2 compacts against a 200k-token window and v1 not
+// at all. v1 keeps the output limit free in the window and compacts once a step fills the rest,
+// so a fallback near a short window would compact after every turn. It reads 0 as unset.
+func outputLimit(m models.Model) int {
+	if m.MaxOutput != nil {
+		return *m.MaxOutput
+	}
+	return min(fallbackOutput, max(1, *m.Context/4))
 }
 
 // APIKey makes OpenCode read the key file of the gateway at baseURL when it loads its config. Unlike the other
@@ -59,8 +94,11 @@ func Setup(in harness.Input) (harness.Plan, error) {
 	list := map[string]model{}
 	for _, m := range in.Table {
 		e := model{Name: m.DisplayName()}
-		if m.Context != nil && m.MaxOutput != nil {
-			e.Limit = &limit{Context: *m.Context, Output: *m.MaxOutput}
+		if m.Context != nil {
+			e.Limit = &limit{Context: *m.Context, Output: outputLimit(m)}
+		}
+		if npm := modelPackage(m.Alias); npm != "" {
+			e.Provider = &modelProvider{NPM: npm}
 		}
 		list[m.Alias] = e
 	}
@@ -301,7 +339,7 @@ func Launch(in harness.Input) (harness.Plan, error) {
 	}, nil
 }
 
-// Ready checks the file reference and protocol of the existing provider. It never needs the key in the environment,
+// Ready checks the file reference and protocol of the existing provider and of each model in it. It never needs the key in the environment,
 // since it accepts only the {file:} reference.
 func Ready(home, configHome, baseURL string) (bool, error) {
 	// An empty home would make the path relative, naming a file in the working directory.
@@ -323,6 +361,14 @@ func Ready(home, configHome, baseURL string) (bool, error) {
 	if p["npm"] != "@ai-sdk/openai-compatible" || options["baseURL"] != baseURL+"/v1" ||
 		options["apiKey"] != APIKey(baseURL) || len(list) == 0 {
 		return false, fmt.Errorf("%s has no compatible Aiven provider", path)
+	}
+	for alias, entry := range list {
+		m, _ := entry.(map[string]any)
+		override, _ := m["provider"].(map[string]any)
+		npm, _ := override["npm"].(string)
+		if npm != modelPackage(alias) {
+			return false, fmt.Errorf("%s has incompatible Aiven model wiring", path)
+		}
 	}
 	return false, nil
 }

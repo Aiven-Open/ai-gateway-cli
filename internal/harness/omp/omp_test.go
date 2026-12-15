@@ -4,6 +4,7 @@ package omp_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -380,5 +381,62 @@ func TestSetupAndModelForUseExplicitSelection(t *testing.T) {
 	lp, err = omp.Launch(in)
 	if err != nil || !slices.Equal(lp.Argv, []string{"omp", "--model", "aiven/glm"}) {
 		t.Fatalf("Launch(native args) = %v, %v", lp.Argv, err)
+	}
+}
+
+func TestSetupWritesLimitsAndPricesWhenTheGatewayListsThem(t *testing.T) {
+	in := input(t)
+	f := func(v float64) *float64 { return &v }
+	n := func(v int) *int { return &v }
+	in.Table = []models.Model{
+		{
+			Alias: "claude-sonnet", Name: "Claude Sonnet", Context: n(1_000_000), MaxOutput: n(64_000),
+			InUSD1M: f(3), OutUSD1M: f(15), CacheReadUSD1M: f(0.3), CacheWriteUSD1M: f(3.75),
+		},
+		{Alias: "glm", Context: n(200_000)},
+	}
+	list := aivenOf(t, setUp(t, in).Files[0])["models"].([]any)
+	sonnet := map[string]any{
+		"id": "claude-sonnet", "name": "Claude Sonnet", "api": "anthropic-messages",
+		"baseUrl": baseURL, "contextWindow": 1_000_000, "maxTokens": 64_000,
+		"cost": map[string]any{"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75},
+	}
+	glm := map[string]any{
+		"id": "glm", "name": "glm", "api": "openai-completions", "baseUrl": baseURL + "/v1",
+		"contextWindow": 200_000,
+	}
+	if fmt.Sprint(list) != fmt.Sprint([]any{sonnet, glm}) {
+		t.Errorf("models = %#v\nwant %#v", list, []any{sonnet, glm})
+	}
+}
+
+// A rate the gateway lists as zero is a price, so a model free on one rate keeps the others. A
+// model with every rate at zero, or with a base rate missing, has no price to write.
+func TestSetupPricesAModelThatIsFreeOnOneRate(t *testing.T) {
+	in := input(t)
+	f := func(v float64) *float64 { return &v }
+	in.Table = []models.Model{
+		{
+			Alias:           "free-input",
+			InUSD1M:         f(0),
+			OutUSD1M:        f(2.5),
+			CacheReadUSD1M:  f(0.13),
+			CacheWriteUSD1M: f(0.26),
+		},
+		{Alias: "free", InUSD1M: f(0), OutUSD1M: f(0), CacheReadUSD1M: f(0)},
+		{Alias: "no-input-price", OutUSD1M: f(2.5), CacheReadUSD1M: f(0.13)},
+	}
+	costs := map[string]any{}
+	for _, m := range aivenOf(t, setUp(t, in).Files[0])["models"].([]any) {
+		e := m.(map[string]any)
+		if c, ok := e["cost"]; ok {
+			costs[e["id"].(string)] = c
+		}
+	}
+	want := map[string]any{
+		"free-input": map[string]any{"input": 0, "output": 2.5, "cacheRead": 0.13, "cacheWrite": 0.26},
+	}
+	if fmt.Sprint(costs) != fmt.Sprint(want) {
+		t.Errorf("costs = %v\nwant %v", costs, want)
 	}
 }

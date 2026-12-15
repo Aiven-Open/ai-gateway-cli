@@ -33,7 +33,7 @@ type model struct {
 	Cost          *cost    `json:"cost,omitempty"`
 }
 
-// cost is USD per million tokens; Pi has no cache pricing to learn from the gateway.
+// cost is USD per million tokens; a cache price the gateway does not list stays zero.
 type cost struct {
 	Input      float64 `json:"input"`
 	Output     float64 `json:"output"`
@@ -93,7 +93,10 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		protocol := models.ModelProtocol(m.Alias)
 		e.API, e.BaseURL = string(protocol), protocol.BaseURL(in.BaseURL)
 		if m.Priced() {
-			e.Cost = &cost{Input: *m.InUSD1M, Output: *m.OutUSD1M}
+			e.Cost = &cost{
+				Input: *m.InUSD1M, Output: *m.OutUSD1M,
+				CacheRead: deref(m.CacheReadUSD1M), CacheWrite: deref(m.CacheWriteUSD1M),
+			}
 		}
 		list = append(list, e)
 	}
@@ -125,6 +128,13 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		files = append(files, harness.File{Path: settingsPath, Data: data, Backup: true})
 	}
 	return harness.Plan{Files: files}, nil
+}
+
+func deref(f *float64) float64 {
+	if f == nil {
+		return 0
+	}
+	return *f
 }
 
 // ModelFor returns the --model value for sel against table, falling back to SonnetOrFirst.

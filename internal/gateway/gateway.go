@@ -126,6 +126,8 @@ type modelEntry struct {
 	MaxOut      *float64 `json:"max_output_tokens"`
 	InUSD1M     *float64 `json:"input_usd_per_million_tokens"`
 	OutUSD1M    *float64 `json:"output_usd_per_million_tokens"`
+	CacheRead   *float64 `json:"cache_read_usd_per_million_tokens"`
+	CacheWrite  *float64 `json:"cache_write_usd_per_million_tokens"`
 }
 
 // Models fetches every model the gateway lists for key.
@@ -322,7 +324,8 @@ func decode(r io.Reader) ([]models.Model, error) {
 	for _, e := range *body.Data {
 		out = append(out, models.Model{
 			Alias: e.ID, Owner: label(e.OwnedBy), Name: label(e.DisplayName),
-			InUSD1M: e.InUSD1M, OutUSD1M: e.OutUSD1M, MaxOutput: floor(e.MaxOut),
+			InUSD1M: price(e.InUSD1M), OutUSD1M: price(e.OutUSD1M), MaxOutput: floor(e.MaxOut),
+			CacheReadUSD1M: price(e.CacheRead), CacheWriteUSD1M: price(e.CacheWrite),
 			// A listing may carry only `max_input_tokens`.
 			Context: cmp.Or(floor(e.Context), floor(e.MaxInput)),
 		})
@@ -339,6 +342,14 @@ func label(s string) string {
 		}
 		return r
 	}, s))
+}
+
+// price keeps finite, non-negative rates, including an explicit zero.
+func price(f *float64) *float64 {
+	if f == nil || *f < 0 || math.IsInf(*f, 0) || math.IsNaN(*f) {
+		return nil
+	}
+	return f
 }
 
 func floor(f *float64) *int {

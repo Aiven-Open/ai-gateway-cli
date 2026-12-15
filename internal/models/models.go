@@ -4,6 +4,7 @@
 package models
 
 import (
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -16,7 +17,9 @@ type Model struct {
 	Owner, Name string
 	InUSD1M     *float64
 	OutUSD1M    *float64
-	Context     *int
+	// CacheReadUSD1M and CacheWriteUSD1M price prompt-cache reads and writes per million tokens.
+	CacheReadUSD1M, CacheWriteUSD1M *float64
+	Context                         *int
 	// MaxOutput is the most tokens one response may hold.
 	MaxOutput *int
 }
@@ -139,7 +142,21 @@ func (m Model) IsNonChat() bool {
 	return false
 }
 
-// Priced reports whether both prices are present and nonzero.
+// Priced reports whether m lists both base prices, every listed rate is finite and non-negative,
+// and at least one rate is positive. An all-zero price list leaves the harness's unknown-price default.
 func (m Model) Priced() bool {
-	return m.InUSD1M != nil && m.OutUSD1M != nil && *m.InUSD1M != 0 && *m.OutUSD1M != 0
+	if m.InUSD1M == nil || m.OutUSD1M == nil {
+		return false
+	}
+	hasPositive := false
+	for _, rate := range []*float64{m.InUSD1M, m.OutUSD1M, m.CacheReadUSD1M, m.CacheWriteUSD1M} {
+		if rate == nil {
+			continue
+		}
+		if *rate < 0 || math.IsNaN(*rate) || math.IsInf(*rate, 0) {
+			return false
+		}
+		hasPositive = hasPositive || *rate > 0
+	}
+	return hasPositive
 }

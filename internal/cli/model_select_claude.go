@@ -19,6 +19,9 @@ import (
 const (
 	claudeLimitNote = "Claude models are always available. " +
 		"Add up to five models from other vendors."
+	// Claude Code's model picker lists only configured models but sends any other id. The launcher passes Aiven's
+	// settings itself, so the command works whether or not Aiven is Claude Code's default; %s is the launcher.
+	claudeAdHocNote   = "Other granted models still work with %s claude --model <id>."
 	claudeLimitStatus = "Up to %[2]d models from other vendors, %[1]d chosen. " +
 		"Claude models do not count."
 	claudeLimitRefusal = "Five models from other vendors are already chosen. Clear one to add another."
@@ -238,6 +241,7 @@ func pickClaudeModels(
 		return pickClaudeModelsPlain(deps, p, table, aliases, kept)
 	}
 	c := claudeModelChoice(p, table, flat, aliases, kept)
+	p.ui.railNote(fmt.Sprintf(claudeAdHocNote, p.cmd))
 	for {
 		indexes, err := p.inline.Select(c)
 		if err != nil {
@@ -308,6 +312,7 @@ func pickClaudeModelsPlain(
 	}
 	p.ui.line(2, "Choose models for Claude Code:")
 	p.ui.note(2, note)
+	p.ui.note(2, fmt.Sprintf(claudeAdHocNote, p.cmd))
 	printGroupedModels(p, models.Grouped(table))
 	if len(kept) > 0 {
 		p.ui.line(2, claudeKeptNote+safe(strings.Join(kept, ", ")))

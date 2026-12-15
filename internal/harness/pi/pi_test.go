@@ -441,3 +441,48 @@ func TestSetupAndModelForUseExplicitSelection(t *testing.T) {
 		t.Fatalf("Launch(native args) = %v, %v", lp.Argv, err)
 	}
 }
+
+func TestSetupWritesTheGatewayCachePrices(t *testing.T) {
+	in := input(t)
+	in.Table = []models.Model{{
+		Alias: "claude-sonnet", InUSD1M: ptr(3.0), OutUSD1M: ptr(15.0),
+		CacheReadUSD1M: ptr(0.3), CacheWriteUSD1M: ptr(3.75),
+	}}
+	plan := setUp(t, in)
+	providers := decode(t, plan.Files[0])["providers"].(map[string]any)
+	list := providers["aiven"].(map[string]any)["models"].([]any)
+	want := map[string]any{"input": 3.0, "output": 15.0, "cacheRead": 0.3, "cacheWrite": 3.75}
+	if got := list[0].(map[string]any)["cost"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("cost = %v\nwant %v", got, want)
+	}
+}
+
+// A rate the gateway lists as zero is a price, so a model free on one rate keeps the others. A
+// model with every rate at zero, or with a base rate missing, has no price to write.
+func TestSetupPricesAModelThatIsFreeOnOneRate(t *testing.T) {
+	in := input(t)
+	in.Table = []models.Model{
+		{
+			Alias: "free-input", InUSD1M: ptr(0.0), OutUSD1M: ptr(2.5),
+			CacheReadUSD1M: ptr(0.13), CacheWriteUSD1M: ptr(0.26),
+		},
+		{Alias: "free", InUSD1M: ptr(0.0), OutUSD1M: ptr(0.0), CacheReadUSD1M: ptr(0.0)},
+		{Alias: "paid-cache", InUSD1M: ptr(0.0), OutUSD1M: ptr(0.0), CacheWriteUSD1M: ptr(0.26)},
+		{Alias: "no-input-price", OutUSD1M: ptr(2.5), CacheReadUSD1M: ptr(0.13)},
+	}
+	providers := decode(t, setUp(t, in).Files[0])["providers"].(map[string]any)
+	costs := map[string]any{}
+	for _, m := range providers["aiven"].(map[string]any)["models"].([]any) {
+		e := m.(map[string]any)
+		if c, ok := e["cost"]; ok {
+			costs[e["id"].(string)] = c
+		}
+	}
+	want := map[string]any{
+		"free-input": map[string]any{"input": 0.0, "output": 2.5, "cacheRead": 0.13, "cacheWrite": 0.26},
+		"paid-cache": map[string]any{"input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.26},
+	}
+	if !reflect.DeepEqual(costs, want) {
+		t.Errorf("costs = %v\nwant %v", costs, want)
+	}
+}
