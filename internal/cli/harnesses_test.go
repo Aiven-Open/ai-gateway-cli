@@ -13,7 +13,7 @@ import (
 )
 
 // tableHarnesses are the verbs whose launch needs only the key and the model table.
-var tableHarnesses = []string{"codex", "copilot", "pi", "opencode"}
+var tableHarnesses = []string{"codex", "copilot", "pi", "opencode", "hermes"}
 
 func TestTableHarnessesFailBeforeGatewayOrWritesWhenBinaryMissing(t *testing.T) {
 	for _, h := range tableHarnesses {
@@ -162,7 +162,7 @@ func TestEachToolsKeyHelperKeepsItsGatewaysKeyAfterALoginElsewhere(t *testing.T)
 	if runtime.GOOS == "windows" {
 		t.Skip("runs the POSIX helpers through sh")
 	}
-	for _, tool := range []string{"claude", "codex", "copilot", "pi", "omp", "opencode"} {
+	for _, tool := range []string{"claude", "codex", "copilot", "pi", "omp", "opencode", "hermes"} {
 		t.Run(tool, func(t *testing.T) {
 			s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
 			if r := s.run("setup", tool, "--key-stdin", "--yes"); r.code != 0 {
@@ -221,6 +221,8 @@ func keyReader(t *testing.T, s *session, tool string) func() string {
 		case "omp":
 			line, _ = readYAML(t, filepath.Join(s.fakeHome, ".omp/agent/models.yml"))["providers"].(map[string]any)["aiven"].(map[string]any)["apiKey"].(string)
 			line = strings.TrimPrefix(line, "!")
+		case "hermes":
+			line, _ = readYAML(t, filepath.Join(s.fakeHome, hermesFile))["providers"].(map[string]any)["aiven"].(map[string]any)["key_cmd"].(string)
 		}
 		name, args = "/bin/sh", []string{"-c", line}
 	}
