@@ -20,6 +20,7 @@ import (
 
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 // ptyPair is a pseudo-terminal whose program side the real terminal code uses; the test types on the other side
@@ -30,6 +31,35 @@ type ptyPair struct {
 	shown     strings.Builder
 	done      chan struct{}
 	changed   chan struct{}
+}
+
+// startPTYChild re-runs the test binary as test with AIG_PTY_CHILD=1 on p. ownSession makes p the child's
+// controlling terminal; without it the parent can still read p after the child exits, as a shell would (macOS
+// revokes it otherwise).
+func startPTYChild(t *testing.T, p *ptyPair, test string, ownSession bool) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$")
+	cmd.Env = append(os.Environ(), "AIG_PTY_CHILD=1")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = p.tty, p.tty, p.tty
+	if ownSession {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	return cmd
+}
+
+func wantExit130(t *testing.T, err error) {
+	t.Helper()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
+		t.Fatalf("child ended with %v, want exit 130", err)
+	}
 }
 
 func openPTY(t *testing.T) *ptyPair {
@@ -94,6 +124,22 @@ func (p *ptyPair) typeKeys(t *testing.T, keys string) {
 	if _, err := p.ptmx.WriteString(keys); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// inputPending puts the terminal in raw mode until the test ends and reports whether input arrives within d.
+func (p *ptyPair) inputPending(t *testing.T, d time.Duration) bool {
+	t.Helper()
+	fd := int(p.tty.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = term.Restore(fd, state) })
+	ready, err := waitChoiceInput(fd, time.Now().Add(d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ready
 }
 
 func termios(t *testing.T, f *os.File) *unix.Termios {
@@ -438,16 +484,7 @@ func TestPTYCtrlCDuringSecretInputRestoresTheTerminalAndExits130(t *testing.T) {
 	}
 	p := openPTY(t)
 	before := *termios(t, p.ptmx)
-	cmd := exec.Command(
-		os.Args[0],
-		"-test.run=^TestPTYCtrlCDuringSecretInputRestoresTheTerminalAndExits130$",
-	)
-	cmd.Env = append(os.Environ(), "AIG_PTY_CHILD=1")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = p.tty, p.tty, p.tty
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	cmd := startPTYChild(t, p, "TestPTYCtrlCDuringSecretInputRestoresTheTerminalAndExits130", true)
 	p.waitFor(t, "Key: ")
 	// Ctrl-C is a signal only once the line discipline has it on again for the read.
 	for deadline := time.Now().Add(5 * time.Second); termios(t, p.tty).Lflag&unix.ISIG == 0; time.Sleep(5 * time.Millisecond) {
@@ -460,10 +497,7 @@ func TestPTYCtrlCDuringSecretInputRestoresTheTerminalAndExits130(t *testing.T) {
 	}
 	p.typeKeys(t, "sk-partial\x03")
 	err := cmd.Wait()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
-		t.Fatalf("child ended with %v, want exit 130", err)
-	}
+	wantExit130(t, err)
 	// The exiting session leader revoked every descriptor for the terminal side, and opening it anew resets the
 	// modes; the controlling side still reads the modes the child left.
 	if after := *termios(t, p.ptmx); after != before {
@@ -551,20 +585,7 @@ func TestPTYSignalDuringInlineSelectRestoresTheTerminalAndExits130(t *testing.T)
 		t.Run(sig.String(), func(t *testing.T) {
 			p := openPTY(t)
 			before := *termios(t, p.ptmx)
-			cmd := exec.Command(
-				os.Args[0],
-				"-test.run=^TestPTYSignalDuringInlineSelectRestoresTheTerminalAndExits130$",
-			)
-			cmd.Env = append(os.Environ(), "AIG_PTY_CHILD=1")
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = p.tty, p.tty, p.tty
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
-			})
+			cmd := startPTYChild(t, p, "TestPTYSignalDuringInlineSelectRestoresTheTerminalAndExits130", true)
 			p.waitFor(t, "Esc cancels")
 			// Exercise the signal while waiting for the suffix of a fragmented arrow.
 			p.typeKeys(t, "\x1b[")
@@ -573,10 +594,7 @@ func TestPTYSignalDuringInlineSelectRestoresTheTerminalAndExits130(t *testing.T)
 				t.Fatal(err)
 			}
 			err := cmd.Wait()
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != 130 {
-				t.Fatalf("child ended with %v, want exit 130", err)
-			}
+			wantExit130(t, err)
 			if after := *termios(t, p.ptmx); after != before {
 				t.Errorf("modes after %v = %+v, want %+v", sig, after, before)
 			}
