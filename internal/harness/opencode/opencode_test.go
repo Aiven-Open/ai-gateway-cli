@@ -427,6 +427,8 @@ func TestSetupRemovesTheProviderFromTheFileOpenCodeReadsFirst(t *testing.T) {
 	for _, tc := range []struct{ before, after string }{
 		{`{"theme":"dark","provider":{"aiven":{"models":{"old":{}}},"other":{"name":"Other"}}}`, `{"provider":{"other":{"name":"Other"}},"theme":"dark"}`},
 		{`{"theme":"dark","provider":{"aiven":{"models":{"old":{}}}}}`, `{"theme":"dark"}`},
+		{`{"theme":"dark","providers":{"aiven":{},"other":{"name":"Other"}}}`, `{"providers":{"other":{"name":"Other"}},"theme":"dark"}`},
+		{`{"provider":{"aiven":{}},"providers":{"aiven":{}}}`, `{}`},
 	} {
 		write(t, configPath(in), tc.before)
 		write(t, jsonc, "{}\n")
@@ -782,5 +784,70 @@ func TestSetupMovesAnExistingClaudeDefaultToMessages(t *testing.T) {
 	plan, err := opencode.Launch(in)
 	if err != nil || !slices.Contains(plan.Argv, "aiven/claude-sonnet-5-5") {
 		t.Errorf("Launch = %v, %v", plan.Argv, err)
+	}
+}
+
+// OpenCode v2 lets providers.aiven hide provider.aiven, so setup removes it and keeps the user's own.
+func TestSetupRemovesTheAivenProviderThatWouldHideItsOwn(t *testing.T) {
+	in := input(t)
+	write(t, configPath(in), `{"providers":{"aiven":{},"other":{"name":"Other"}}}`)
+	got := setUp(t, in)
+	want := map[string]any{"other": map[string]any{"name": "Other"}}
+	if !reflect.DeepEqual(got["providers"], want) || got["provider"] == nil {
+		t.Errorf("opencode.json = %v", got)
+	}
+}
+
+func TestLaunchAndReadyRefuseAnAivenEntryUnderProviders(t *testing.T) {
+	in := input(t)
+	setUp(t, in)
+	data, err := os.ReadFile(configPath(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, configPath(in), strings.Replace(string(data), `{`, `{"providers":{"aiven":{}},`, 1))
+	in.Args = []string{"run", "hi"}
+	if _, err := opencode.Launch(in); err == nil || !strings.Contains(err.Error(), "rerun setup") {
+		t.Errorf("Launch error = %v", err)
+	}
+	if _, err := opencode.Ready(
+		in.UserHome,
+		"",
+		baseURL,
+	); err == nil ||
+		!strings.Contains(err.Error(), "rerun setup") {
+		t.Errorf("Ready error = %v", err)
+	}
+}
+
+func TestReadyRefusesAnAivenEntryUnderProvidersInTheOtherFile(t *testing.T) {
+	in := input(t)
+	setUp(t, in)
+	data, err := os.ReadFile(configPath(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, configPath(in)+"c", string(data))
+	write(t, configPath(in), `{"providers":{"aiven":{}}}`)
+	_, err = opencode.Ready(in.UserHome, "", baseURL)
+	if err == nil || !strings.Contains(err.Error(), configPath(in)+" has") {
+		t.Errorf("Ready error = %v", err)
+	}
+}
+
+func TestLaunchAndReadyAcceptOtherEntriesUnderProviders(t *testing.T) {
+	in := input(t)
+	setUp(t, in)
+	data, err := os.ReadFile(configPath(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, configPath(in), strings.Replace(string(data), `{`, `{"providers":{"other":{}},`, 1))
+	in.Args = []string{"run", "hi"}
+	if _, err := opencode.Launch(in); err != nil {
+		t.Errorf("Launch error = %v", err)
+	}
+	if _, err := opencode.Ready(in.UserHome, "", baseURL); err != nil {
+		t.Errorf("Ready error = %v", err)
 	}
 }
