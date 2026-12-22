@@ -32,11 +32,28 @@ Commands
   login
       Check that a key can list models, then save it. Sends no test request and
       configures no tool.
-  logout
+  login --idp --profile <name> [--issuer <url> --client-id <id> --scope <scope>...]
+      [--organization <id>] [--project <uuid>] [--provider oidc-pkce|entra-az|exec]
+      [--redirect-host 127.0.0.1|localhost]
+      Sign in with your company's identity provider, check the token can list
+      models, then save the profile and its tokens. Signing in again needs only
+      --idp --profile <name>. Without a browser (as over SSH), use entra-az or exec.
+  logout [--profile <name>]
       Remove the key saved for the configured gateway; other gateways' keys stay.
       Does not revoke a server key or unset inherited environment variables.
+      --profile removes only that sign-in profile and its cached tokens.
   models
       List your models by publisher, with exact ids for harness flags.
+  token --profile <name> [--gateway <url>] [--refresh [--refused-digest <sha256>]]
+      Print the profile's access token on stdout, refreshing it when it has 5
+      minutes or less left. Tools run this; it prints nothing else on stdout.
+      --gateway refuses a profile signed in to another gateway. --refresh
+      replaces a token the gateway refused; --refused-digest coalesces retries
+      for that token. A token with 4 minutes or less left is refused, since
+      tools reuse one for 4 minutes.
+  doctor [--profile <name>]
+      Check files, the token's claims and expiry, and model access, without
+      printing the token.
   provider-credentials list|set|pause|resume|delete|test --org <id> [--token-stdin] [args]
       Organization admins: manage the organization's own Anthropic and OpenAI keys
       in the Aiven API, signed in with AIVEN_TOKEN or --token-stdin. A vendor key is

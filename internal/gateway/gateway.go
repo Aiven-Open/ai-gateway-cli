@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 	"github.com/aiven-open/ai-gateway-cli/internal/redact"
 )
@@ -165,10 +166,18 @@ func (e *HTTPError) Unwrap() error { return e.classified() }
 // NewHTTPClient returns the client the launcher uses unless a caller injects one.
 func NewHTTPClient() *http.Client { return &http.Client{Timeout: Timeout} }
 
+// ProjectHeader selects which of the caller's Aiven projects a sign-in token's request is for, when it has several.
+const ProjectHeader = "X-Aiven-Project"
+
+// ValidProject reports whether id can be sent as ProjectHeader.
+func ValidProject(id string) bool { return config.ValidUUID(id) }
+
 // Client talks to one gateway.
 type Client struct {
 	HTTP    *http.Client
 	BaseURL string
+	// Project, when set, is the project UUID every request sends as ProjectHeader; empty sends none.
+	Project string
 }
 
 type modelEntry struct {
@@ -188,7 +197,7 @@ type modelEntry struct {
 	CacheWrite    *float64        `json:"cache_write_usd_per_million_tokens"`
 }
 
-// Models fetches every model the gateway lists for key.
+// Models fetches every model the gateway lists for key, and for Project when one is set.
 // The key travels only in the Authorization header.
 func (c Client) Models(ctx context.Context, key string) ([]models.Model, error) {
 	limit := requestLimit(ctx, c.HTTP)
@@ -210,7 +219,8 @@ func (c Client) Models(ctx context.Context, key string) ([]models.Model, error) 
 	return list, nil
 }
 
-// Probe sends one minimal request on protocol. It does not test native client requests.
+// Probe sends one minimal request on protocol, for Project when one is set. It does not test native client
+// requests.
 func (c Client) Probe(
 	ctx context.Context,
 	key, model string,
@@ -267,12 +277,16 @@ func (c Client) Probe(
 	return resp.StatusCode, nil
 }
 
-// do sends one request with key as Bearer and maps 401, other non-2xx and transport failures to the package errors.
+// do sends one request with key as Bearer, and Project as ProjectHeader, and maps 401, other non-2xx and transport
+// failures to the package errors.
 func (c Client) do(
 	ctx context.Context,
 	method, path, key string,
 	body io.Reader,
 ) (*http.Response, error) {
+	if c.Project != "" && !ValidProject(c.Project) {
+		return nil, errors.New("the project must be a UUID")
+	}
 	limit := requestLimit(ctx, c.HTTP)
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	// A returned body is read by the caller; keep cancellation tied to its close.
@@ -285,10 +299,14 @@ func (c Client) do(
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if c.Project != "" {
+		req.Header.Set(ProjectHeader, c.Project)
+	}
 	if path == "/v1/messages" {
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
-	// The key must reach only the configured host, so a 3xx surfaces as an HTTPError instead of being followed.
+	// The key and project must reach only the configured host, so a 3xx surfaces as an HTTPError instead of being
+	// followed.
 	hc := http.Client{}
 	if c.HTTP != nil {
 		hc = *c.HTTP

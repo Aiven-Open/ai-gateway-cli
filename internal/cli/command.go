@@ -24,6 +24,8 @@ var commandNames = []string{
 	"login",
 	"logout",
 	"models",
+	"token",
+	"doctor",
 	providerCredentialsCommand,
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
 	"github.com/aiven-open/ai-gateway-cli/internal/execx"
 	"github.com/aiven-open/ai-gateway-cli/internal/fsutil"
+	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
@@ -20,6 +21,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
+	"github.com/aiven-open/ai-gateway-cli/internal/idp"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
 
@@ -27,13 +29,23 @@ type launchOptions struct {
 	tool   string
 	native []string
 	plain  bool
+	// profile names the sign-in profile the session uses instead of the key file.
+	profile string
+	// project, with profile, selects that project instead of the profile's own, as setup --project does.
+	project string
 }
 
 // splitLaunch splits launch arguments into launcher flags before the harness name (or --), the
 // optional harness name, and literal native arguments forwarded to the harness. A single leading --
 // immediately after the harness name is stripped so both forms work identically across shells.
+// The value after --profile or --project is never a harness name, so a profile may be called codex.
 func splitLaunch(args []string) (before []string, tool string, native []string) {
-	for i, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--profile" || a == "--project" {
+			i++
+			continue
+		}
 		if a == "--" {
 			return args[:i], "", args[i+1:]
 		}
@@ -52,13 +64,41 @@ func splitLaunch(args []string) (before []string, tool string, native []string) 
 func parseLaunch(args []string, cmd string) (launchOptions, error) {
 	before, tool, native := splitLaunch(args)
 	o := launchOptions{tool: tool, native: native}
-	for _, a := range before {
+	for i := 0; i < len(before); i++ {
+		a := before[i]
 		if a == "--plain" {
 			o.plain = true
 			continue
 		}
+		if name, _, _ := strings.Cut(a, "="); name == "--profile" {
+			v, next, err := flagValue(before, i, "launch")
+			if err != nil {
+				return launchOptions{}, err
+			}
+			if !idp.ValidName(v) {
+				return launchOptions{}, errors.New(
+					"launch: a profile name holds only letters, digits, '.', '_' and '-'",
+				)
+			}
+			o.profile, i = v, next
+			continue
+		}
+		if name, _, _ := strings.Cut(a, "="); name == "--project" {
+			v, next, err := flagValue(before, i, "launch")
+			if err != nil {
+				return launchOptions{}, err
+			}
+			if !gateway.ValidProject(v) {
+				return launchOptions{}, errors.New("launch: --project must be a project UUID")
+			}
+			o.project, i = v, next
+			continue
+		}
 		return launchOptions{}, errors.New("launch: pass launcher flags before one harness, " +
 			"or put native arguments after -- when picking a harness. Run: " + cmd + " launch --help")
+	}
+	if o.project != "" && o.profile == "" {
+		return launchOptions{}, errors.New("launch: --project needs --profile")
 	}
 	return o, nil
 }
@@ -86,35 +126,64 @@ func launchCommand(ctx context.Context, args []string, env config.Env, deps Deps
 	if _, err := deps.Runner.LookPath(tool); err != nil {
 		return fail(
 			deps,
-			tool+" is required but not installed; install it, then run "+deps.command()+" setup "+tool,
+			tool+" is required but not installed; install it, then run "+
+				setupLine(deps.command(), tool, o.profile, o.project),
 		)
 	}
 	if err := moved(env, tool); err != nil {
 		return fail(deps, err.Error())
 	}
+	auth := launchAuth{project: o.project}
+	if o.profile != "" {
+		if env, auth.profile, auth.signIn, err = loadSignIn(env, deps, o.profile, o.project); err != nil {
+			return fail(deps, err.Error())
+		}
+		if !supportsSignIn(tool) {
+			return fail(deps, errNoSignIn(deps.command(), tool).Error())
+		}
+	}
 	p.ui.line(0, "Gateway: "+safe(env.BaseURL))
 	switch tool {
 	case "claude":
-		return launchClaude(ctx, native, env, deps, p)
+		return launchClaude(ctx, native, env, deps, p, auth)
 	case "codex":
-		return launchCodex(ctx, native, env, deps, p)
+		return launchCodex(ctx, native, env, deps, p, auth)
 	case "copilot":
-		return launchCopilot(ctx, native, env, deps, p)
+		return launchCopilot(ctx, native, env, deps, p, auth)
 	case "pi":
-		return launchPi(ctx, native, env, deps, p)
+		return launchPi(ctx, native, env, deps, p, auth)
 	case "opencode":
-		return launchOpencode(ctx, native, env, deps, p)
+		return launchOpencode(ctx, native, env, deps, p, auth)
 	case "omp":
-		return launchOmp(ctx, native, env, deps, p)
+		return launchOmp(ctx, native, env, deps, p, auth)
 	}
 	return fail(deps, "unknown harness")
 }
 
-func launchClaude(ctx context.Context, args []string, env config.Env, deps Deps, p presenter) int {
-	if err := claude.Ready(env.UserHome, env.BaseURL); err != nil {
-		return setupRequired(deps, "claude", err)
+// launchAuth is how a launch lists models: the key file when signIn is nil, else the sign-in profile.
+type launchAuth struct {
+	signIn  *harness.IdP
+	profile idp.Profile
+	// project is the --project given to launch, which commands it prints repeat.
+	project string
+}
+
+func launchClaude(
+	ctx context.Context,
+	args []string,
+	env config.Env,
+	deps Deps,
+	p presenter,
+	auth launchAuth,
+) int {
+	// claude.Input has no sign-in profile yet, so its launch would use the key file.
+	if auth.signIn != nil {
+		return fail(deps, errNoSignIn(deps.command(), "claude").Error())
 	}
-	_, table, code := grantedModels(ctx, "claude", env, deps, p)
+	if err := claude.Ready(env.UserHome, env.BaseURL); err != nil {
+		return setupRequired(deps, "claude", err, auth)
+	}
+	_, table, code := grantedModels(ctx, "claude", env, deps, p, auth)
 	if code != 0 {
 		return code
 	}
@@ -128,13 +197,20 @@ func launchClaude(ctx context.Context, args []string, env config.Env, deps Deps,
 		},
 	)
 	if err != nil {
-		return setupRequired(deps, "claude", err)
+		return setupRequired(deps, "claude", err, auth)
 	}
 	return launch(plan, env, deps, p)
 }
 
-func launchCodex(ctx context.Context, args []string, env config.Env, deps Deps, p presenter) int {
-	return launchTable(ctx, "codex", args, env, deps, p, codex.Ready, codex.Launch)
+func launchCodex(
+	ctx context.Context,
+	args []string,
+	env config.Env,
+	deps Deps,
+	p presenter,
+	auth launchAuth,
+) int {
+	return launchTable(ctx, "codex", args, env, deps, p, auth, codex.Ready, codex.Launch)
 }
 
 func launchCopilot(
@@ -143,17 +219,25 @@ func launchCopilot(
 	env config.Env,
 	deps Deps,
 	p presenter,
+	auth launchAuth,
 ) int {
-	return launchTable(ctx, "copilot", args, env, deps, p, copilot.Ready, copilot.Launch)
+	return launchTable(ctx, "copilot", args, env, deps, p, auth, copilot.Ready, copilot.Launch)
 }
 
-func launchPi(ctx context.Context, args []string, env config.Env, deps Deps, p presenter) int {
+func launchPi(
+	ctx context.Context,
+	args []string,
+	env config.Env,
+	deps Deps,
+	p presenter,
+	auth launchAuth,
+) int {
 	if env.UserHome != "" {
 		if err := pi.SavedCredential(env.UserHome); err != nil {
 			return fail(deps, err.Error())
 		}
 	}
-	return launchTable(ctx, "pi", args, env, deps, p, pi.Ready, pi.Launch)
+	return launchTable(ctx, "pi", args, env, deps, p, auth, pi.Ready, pi.Launch)
 }
 
 func launchOpencode(
@@ -162,15 +246,23 @@ func launchOpencode(
 	env config.Env,
 	deps Deps,
 	p presenter,
+	auth launchAuth,
 ) int {
 	ready := func(home, baseURL string) (bool, error) {
 		return opencode.Ready(home, env.ConfigHome, baseURL)
 	}
-	return launchTable(ctx, "opencode", args, env, deps, p, ready, opencode.Launch)
+	return launchTable(ctx, "opencode", args, env, deps, p, auth, ready, opencode.Launch)
 }
 
-func launchOmp(ctx context.Context, args []string, env config.Env, deps Deps, p presenter) int {
-	return launchTable(ctx, "omp", args, env, deps, p, omp.Ready, omp.Launch)
+func launchOmp(
+	ctx context.Context,
+	args []string,
+	env config.Env,
+	deps Deps,
+	p presenter,
+	auth launchAuth,
+) int {
+	return launchTable(ctx, "omp", args, env, deps, p, auth, omp.Ready, omp.Launch)
 }
 
 // launchTable launches a harness whose launch needs only the key, the table and pass-through args.
@@ -181,14 +273,15 @@ func launchTable(
 	env config.Env,
 	deps Deps,
 	p presenter,
+	auth launchAuth,
 	ready func(string, string) (bool, error),
 	prepare func(harness.Input) (harness.Plan, error),
 ) int {
 	needsEnv, err := ready(env.UserHome, env.BaseURL)
 	if err != nil {
-		return setupRequired(deps, bin, err)
+		return setupRequired(deps, bin, err, auth)
 	}
-	if bin == "opencode" {
+	if bin == "opencode" && auth.signIn == nil {
 		if _, err := os.Stat(creds.Path(env.UserHome, env.BaseURL)); err != nil {
 			return fail(
 				deps,
@@ -196,12 +289,12 @@ func launchTable(
 			)
 		}
 	}
-	key, table, code := grantedModels(ctx, bin, env, deps, p)
+	key, table, code := grantedModels(ctx, bin, env, deps, p, auth)
 	if code != 0 {
 		return code
 	}
 	var sel harness.ModelSelection
-	if bin == "pi" || bin == "opencode" || bin == "omp" || bin == "copilot" {
+	if isLauncherPrefTool(bin) {
 		alias, err := config.LoadModelPref(env.UserHome, env.BaseURL, bin)
 		if err != nil {
 			return fail(deps, err.Error())
@@ -220,36 +313,64 @@ func launchTable(
 			Args:       args,
 			Selection:  sel,
 			Command:    deps.command(),
+			IdP:        auth.signIn,
 		},
 	)
 	if err != nil {
-		return setupRequired(deps, bin, err)
+		return setupRequired(deps, bin, err, auth)
 	}
-	if needsEnv {
+	if auth.signIn != nil && !plan.UsesIdP {
+		return fail(deps, errNoSignIn(deps.command(), bin).Error())
+	}
+	// A sign-in token expires within the session, so the harness runs the token command instead of reading it here.
+	if needsEnv && auth.signIn == nil {
 		plan.Env = append(plan.Env, creds.EnvVar+"="+key)
 	}
 	return launch(plan, env, deps, p)
 }
 
-func setupRequired(deps Deps, tool string, err error) int {
+func setupRequired(deps Deps, tool string, err error, auth launchAuth) int {
+	if auth.signIn != nil && !supportsSignIn(tool) {
+		return fail(deps, errNoSignIn(deps.command(), tool).Error())
+	}
+	profile := ""
+	if auth.signIn != nil {
+		profile = auth.signIn.Profile
+	}
 	return fail(
 		deps,
-		tool+" setup is missing or incompatible: "+err.Error()+". Run: "+deps.command()+" setup "+tool,
+		tool+" setup is missing or incompatible: "+err.Error()+". Run: "+
+			setupLine(deps.command(), tool, profile, auth.project),
 	)
 }
 
-// grantedModels checks harnessBin (unless empty) is installed, then reads the stored key and its model table; a nonzero code means the failure is already reported.
+// grantedModels checks harnessBin (unless empty) is installed, then reads the stored key, or with a sign-in profile
+// its token, and its model table; a nonzero code means the failure is already reported.
 func grantedModels(
 	ctx context.Context,
 	harnessBin string,
 	env config.Env,
 	deps Deps,
 	p presenter,
+	auth launchAuth,
 ) (string, []models.Model, int) {
 	if harnessBin != "" {
 		if _, err := deps.Runner.LookPath(harnessBin); err != nil {
 			return "", nil, fail(deps, err.Error())
 		}
+	}
+	if auth.signIn != nil {
+		tok, err := helperToken(ctx, env, deps, auth.signIn.Profile, auth.profile, false, "")
+		if err != nil {
+			return "", nil, failScrubbed(deps, tokenError(deps, auth.signIn.Profile, auth.profile, err))
+		}
+		gw := deps.gateway(env.BaseURL)
+		gw.Project = auth.signIn.ProjectID
+		table, err := fetchCatalogue(ctx, gw, tok, p)
+		if err != nil {
+			return "", nil, failSignInGateway(deps, gw.Project, auth.profile.OrganizationID, err)
+		}
+		return tok, table, 0
 	}
 	key, err := storedKey(env)
 	if err != nil {

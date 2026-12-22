@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/fsutil"
+	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
 
@@ -78,6 +79,37 @@ type Input struct {
 	Selection ModelSelection
 	// Command is the invoked launcher command name for user-facing notes (empty defaults to aiven-ai-gateway).
 	Command string
+	// IdP, when set, is the sign-in profile the harness authenticates with instead of the gateway key file.
+	IdP *IdP
+}
+
+// IdP is a sign-in profile as a harness uses it: the harness runs Command with TokenArgs for a short-lived token and
+// sends ProjectID as gateway.ProjectHeader when one is set.
+type IdP struct {
+	// Profile names the profile in ~/.config/aiven/ai-gateway-auth.json.
+	Profile string
+	// ProjectID is the Aiven project UUID to select; empty lets the gateway pick the caller's only project.
+	ProjectID string
+	// Command is the launcher's absolute path as found on PATH, not resolved through symlinks, so a package upgrade
+	// that replaces the target keeps it valid.
+	Command string
+	// Gateway is the profile's gateway origin, as config.Load normalises one, which the tool sends the token to.
+	Gateway string
+}
+
+// TokenArgs are the arguments that make Command print the profile's token, and nothing else, on stdout. They name the
+// gateway the tool was set up for, so the command refuses to print the token of a profile now signed in to another,
+// such as a profile name reused after logout --profile.
+func (p IdP) TokenArgs() []string {
+	return []string{"token", "--profile", p.Profile, "--gateway", p.Gateway}
+}
+
+// ProjectSelector is a File.Reference for a file that sends gateway.ProjectHeader: it accepts the header's name, lower
+// case, with a project UUID, so a setup preview shows which project the file selects. The preview asks only at that
+// header inside a headers field; every other header value stays hidden. A file with a Reference of its own includes
+// this one.
+func ProjectSelector(field, value string) bool {
+	return field == strings.ToLower(gateway.ProjectHeader) && gateway.ValidProject(value)
 }
 
 // File is generated harness configuration. It never carries the gateway key.
@@ -107,6 +139,9 @@ type Plan struct {
 	Argv     []string
 	Env      []string
 	Warnings []string
+	// UsesIdP reports that the plan authenticates with Input.IdP. Setup and launch refuse a plan for an IdP without
+	// it, so a harness not yet wired for sign-in profiles is never configured with the key file in their place.
+	UsesIdP bool
 }
 
 // IsModelOrMetaFlag reports whether arg is a model/provider override or help/version flag.
