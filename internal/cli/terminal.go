@@ -120,20 +120,12 @@ func (p terminalPrompter) size() (int, int) {
 // alternate screen. The list is erased before returning, so the caller prints the durable outcome.
 func (p terminalPrompter) Select(c choice) ([]int, error) {
 	fd := int(p.in.Fd())
-	state, err := term.GetState(fd)
+	cooked, release, err := p.rawMode()
 	if err != nil {
 		return nil, err
 	}
-	defer p.interruptible(fd, state)()
-	restoreVT, vtOK := enableVT(p.in, p.stderr)
-	if !vtOK {
-		return nil, errors.New("virtual terminal mode unavailable; use --plain")
-	}
-	defer restoreVT()
-	if _, err := term.MakeRaw(fd); err != nil {
-		return nil, err
-	}
-	defer func() { restoreModes(fd, state) }()
+	defer release()
+	defer cooked()
 	s := newSelectState(c)
 	drawn := 0
 	write := func(operation, text string) error {
@@ -175,38 +167,27 @@ func (p terminalPrompter) Select(c choice) ([]int, error) {
 	pending := make([]byte, p.lines.Buffered())
 	_, _ = io.ReadFull(p.lines, pending)
 	buf := make([]byte, 64)
-	var escapeDeadline time.Time
+	var lone loneEscape
 	for {
 		chunk := pending
 		pending = nil
 		if len(chunk) == 0 {
-			if !escapeDeadline.IsZero() {
-				ready, err := waitChoiceInput(fd, escapeDeadline)
-				if err != nil {
-					return nil, errors.Join(err, erase())
-				}
-				if !ready {
-					if s.handleStandaloneEscape() {
-						escapeDeadline = time.Time{}
-						if err := draw(); err != nil {
-							return nil, err
-						}
-						continue
+			var timedOut bool
+			var err error
+			chunk, timedOut, err = readInput(fd, p.in, buf, lone.deadline())
+			if timedOut {
+				if s.handleStandaloneEscape() {
+					lone.clear()
+					if err := draw(); err != nil {
+						return nil, err
 					}
-					return nil, errors.Join(s.cancelError(), erase())
+					continue
 				}
+				return nil, errors.Join(s.cancelError(), erase())
 			}
-			n, err := p.in.Read(buf)
-			if n == 0 && err != nil {
-				if errors.Is(err, io.EOF) {
-					err = errInputEnded
-				}
+			if err != nil {
 				return nil, errors.Join(err, erase())
 			}
-			if n == 0 {
-				return nil, errors.Join(errInputEnded, erase())
-			}
-			chunk = buf[:n]
 		}
 		picked, finished, err := s.keys(chunk)
 		if finished {
@@ -216,15 +197,61 @@ func (p terminalPrompter) Select(c choice) ([]int, error) {
 			return picked, err
 		}
 		if !s.pendingEscape() {
-			escapeDeadline = time.Time{}
-		} else if escapeDeadline.IsZero() {
-			// A fixed 100 ms suffix window keeps standalone Escape responsive even if a prefix trickles in.
-			escapeDeadline = time.Now().Add(100 * time.Millisecond)
+			lone.clear()
+		} else {
+			// A fixed suffix window keeps standalone Escape responsive even if a prefix trickles in.
+			lone.keep(escapeWait)
 		}
 		if err := draw(); err != nil {
 			return nil, err
 		}
 	}
+}
+
+// rawMode puts the terminal in raw mode with virtual terminal processing on and a signal watcher running. cooked
+// restores the modes; release then ends VT processing and the watcher, so a summary can print in between.
+func (p terminalPrompter) rawMode() (cooked, release func(), err error) {
+	fd := int(p.in.Fd())
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, nil, err
+	}
+	stop := p.interruptible(fd, state)
+	restoreVT, ok := enableVT(p.in, p.stderr)
+	if !ok {
+		stop()
+		return nil, nil, errors.New("virtual terminal mode unavailable; use --plain")
+	}
+	if _, err := term.MakeRaw(fd); err != nil {
+		restoreVT()
+		stop()
+		return nil, nil, err
+	}
+	return func() { restoreModes(fd, state) }, func() { restoreVT(); stop() }, nil
+}
+
+// readInput reads what the terminal sends, waiting at most until deadline unless it is zero. timedOut reports that
+// the deadline passed with nothing to read; end of input is errInputEnded.
+func readInput(
+	fd int,
+	in io.Reader,
+	buf []byte,
+	deadline time.Time,
+) (chunk []byte, timedOut bool, err error) {
+	if !deadline.IsZero() {
+		ready, err := waitChoiceInput(fd, deadline)
+		if err != nil || !ready {
+			return nil, err == nil, err
+		}
+	}
+	n, err := in.Read(buf)
+	switch {
+	case n > 0:
+		return buf[:n], false, nil
+	case errors.Is(err, io.EOF), err == nil:
+		return nil, false, errInputEnded
+	}
+	return nil, false, err
 }
 
 // interruptible restores the terminal and exits 130 on SIGINT or SIGTERM until the returned stop runs. A signal

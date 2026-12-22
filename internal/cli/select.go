@@ -457,55 +457,39 @@ func (s *selectState) keys(b []byte) (picked []int, finished bool, err error) {
 		visible := s.visible()
 		switch c := b[i]; {
 		case c == 0x1b:
-			if i+1 == len(b) {
+			k, n, partial := decodeEscape(b[i:])
+			if partial {
 				s.input = append(s.input, b[i:]...)
 				return nil, false, nil
 			}
-			if b[i+1] == 0x04 {
+			switch k {
+			case keyEnd:
 				return nil, true, errInputEnded
-			}
-			if b[i+1] == 0x1b {
-				// Double-Esc respects allowBack (and clears any filter first).
-				s.filter = ""
-				s.cursor = 0
-				s.offset = 0
-				return nil, true, s.cancelError()
-			}
-			if b[i+1] != '[' && b[i+1] != 'O' {
-				return nil, true, errCancelled
-			}
-			j := i + 2
-			for j < len(b) && b[j] >= 0x20 && b[j] <= 0x3f {
-				j++
-			}
-			if j == len(b) {
-				if j-i >= 64 {
-					return nil, true, errCancelled
+			case keyEscape:
+				if n == 2 {
+					// Double-Esc respects allowBack (and clears any filter first).
+					s.filter = ""
+					s.cursor = 0
+					s.offset = 0
+					return nil, true, s.cancelError()
 				}
-				s.input = append(s.input, b[i:]...)
-				return nil, false, nil
-			}
-			if b[j] == 0x04 {
-				return nil, true, errInputEnded
-			}
-			if b[j] < 0x40 || b[j] > 0x7e {
 				return nil, true, errCancelled
-			}
-			switch b[j] {
-			case 'A':
+			case keyInterrupt:
+				return nil, true, errCancelled
+			case keyUp:
 				if s.cursor > 0 {
 					s.cursor--
 				}
-			case 'B':
+			case keyDown:
 				if s.cursor < len(visible)-1 {
 					s.cursor++
 				}
-			case 'Z':
+			case keyBack:
 				if s.c.allowBack {
 					return nil, true, errBack
 				}
 			}
-			i = j
+			i += n - 1
 		case c == 0x03:
 			return nil, true, errCancelled
 		case c == 0x04:
