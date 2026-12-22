@@ -54,7 +54,7 @@ func readOpened(f *os.File, path string, info os.FileInfo) ([]byte, os.FileMode,
 		return nil, 0, fmt.Errorf("read %s: %w", path, err)
 	}
 	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, 0, fmt.Errorf("%s changed while it was read; retry", path)
+		return nil, 0, fmt.Errorf("%s %w; retry", path, ErrChanged)
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
