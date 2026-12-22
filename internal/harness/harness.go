@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/fsutil"
@@ -77,7 +78,8 @@ type Input struct {
 	Default bool
 	// Selection overrides the model or preset chosen during setup; zero value preserves automatic defaults.
 	Selection ModelSelection
-	// Command is the invoked launcher command name for user-facing notes (empty defaults to aiven-ai-gateway).
+	// Command is the invoked launcher command for user-facing notes, followed by launch and the sign-in flags when the
+	// launch uses a profile, so a note's command keeps the profile (empty defaults to aiven-ai-gateway).
 	Command string
 	// IdP, when set, is the sign-in profile the harness authenticates with instead of the gateway key file.
 	IdP *IdP
@@ -104,12 +106,73 @@ func (p IdP) TokenArgs() []string {
 	return []string{"token", "--profile", p.Profile, "--gateway", p.Gateway}
 }
 
+// shellSafe are the characters a word may hold unquoted in sh, bash, zsh and cmd.exe.
+const shellSafe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@+:,./-"
+
+// CommandLine is Command with TokenArgs as one shell line, for a tool that runs its token command through a shell:
+// sh on Unix, and on Windows Git Bash or cmd.exe, which read a double-quoted path the same way. A word holding a
+// control character, or on Windows a character either shell expands inside double quotes or a doubled or trailing
+// backslash, which bash would read as an escape, has no such line and is refused.
+func (p IdP) CommandLine(goos string) (string, error) {
+	words := append([]string{p.Command}, p.TokenArgs()...)
+	for i, w := range words {
+		quoted, err := shellWord(goos, w)
+		if err != nil {
+			return "", err
+		}
+		words[i] = quoted
+	}
+	return strings.Join(words, " "), nil
+}
+
+func shellWord(goos, s string) (string, error) {
+	if s != "" && strings.Trim(s, shellSafe) == "" {
+		return s, nil
+	}
+	unsafe := strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
+	if goos != "windows" && !unsafe {
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
+	}
+	if unsafe || s == "" || strings.ContainsAny(s, "\"$`!%") || strings.Contains(s, `\\`) ||
+		strings.HasSuffix(s, `\`) {
+		return "", fmt.Errorf(
+			"%q holds characters a tool's shell would change, so it cannot run the token command; "+
+				"install aiven-ai-gateway under a plainer path",
+			s,
+		)
+	}
+	return `"` + s + `"`, nil
+}
+
 // ProjectSelector is a File.Reference for a file that sends gateway.ProjectHeader: it accepts the header's name, lower
 // case, with a project UUID, so a setup preview shows which project the file selects. The preview asks only at that
 // header inside a headers field; every other header value stays hidden. A file with a Reference of its own includes
 // this one.
 func ProjectSelector(field, value string) bool {
 	return field == strings.ToLower(gateway.ProjectHeader) && gateway.ValidProject(value)
+}
+
+// CommandReference is a File.Reference for a file whose apiKey field holds key, a token command: the command and the
+// project selector are shown, and nothing else is.
+func CommandReference(key string) func(field, value string) bool {
+	return func(field, value string) bool {
+		return ProjectSelector(field, value) || field == "apikey" && value == key
+	}
+}
+
+// HeaderValue is the value of header name, matched ignoring case, in headers, a decoded headers object: "" without
+// one, and the values joined when several spellings are present, so no single one is read as the header.
+func HeaderValue(headers any, name string) string {
+	m, _ := headers.(map[string]any)
+	var values []string
+	for k, v := range m {
+		if strings.EqualFold(k, name) {
+			s, _ := v.(string)
+			values = append(values, s)
+		}
+	}
+	slices.Sort(values)
+	return strings.Join(values, ", ")
 }
 
 // File is generated harness configuration. It never carries the gateway key.

@@ -28,8 +28,9 @@ type codexProviderConf struct {
 	BaseURL            string `toml:"base_url"`
 	EnvKey             string `toml:"env_key"`
 	Auth               codexAuth
-	WireAPI            string `toml:"wire_api"`
-	RequiresOpenAIAuth *bool  `toml:"requires_openai_auth"`
+	WireAPI            string            `toml:"wire_api"`
+	RequiresOpenAIAuth *bool             `toml:"requires_openai_auth"`
+	HTTPHeaders        map[string]string `toml:"http_headers"`
 }
 
 // codexConfigOf parses the `aiven` profile codex was pointed at.
@@ -173,8 +174,89 @@ func codexFile(t *testing.T, s *session, name string, v any) {
 }
 
 type codexAuth struct {
-	Command string
-	Args    []string
+	Command           string
+	Args              []string
+	RefreshIntervalMS int64 `toml:"refresh_interval_ms"`
+}
+
+// launcher is the absolute path the fake runner reports for this launcher, as a token command names it.
+func launcher(t *testing.T) string {
+	t.Helper()
+	path, err := filepath.Abs("/usr/bin/aiven-ai-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// setup --idp points Codex at the token command for the profile, refreshed before the token's cache margin, and pins
+// the project; launch then runs it with no key in the environment and no key file anywhere.
+func TestCodexWithASignInProfileRunsTheTokenCommand(t *testing.T) {
+	t.Parallel()
+	for name, project := range map[string]string{"project pinned": signInProject, "single project": ""} {
+		g := newGatewayDouble(t)
+		s := newSession(t, g)
+		p := s.pkceProfile()
+		p.ProjectID = project
+		tok := signInToken
+		if project != "" {
+			tok = signInProjects
+		}
+		s.signedIn("work", p, tok, signInExpiry)
+		if r := s.run("setup", "codex", "--idp", "--profile", "work", "--yes"); r.code != 0 {
+			t.Fatalf("%s: setup exit %d, stderr %q", name, r.code, r.stderr)
+		}
+		no := false
+		want := codexProviderConf{
+			Name: "Aiven AI Gateway", BaseURL: g.URL + "/v1", WireAPI: "responses", RequiresOpenAIAuth: &no,
+			Auth: codexAuth{
+				Command:           launcher(t),
+				Args:              []string{"token", "--profile", "work", "--gateway", g.URL},
+				RefreshIntervalMS: 240000,
+			},
+		}
+		if project != "" {
+			want.HTTPHeaders = map[string]string{"X-Aiven-Project": project}
+		}
+		if got := codexConfigOf(t, s).ModelProviders["aiven"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: provider %+v, want %+v", name, got, want)
+		}
+		if r := s.run("launch", "--profile", "work", "codex"); r.code != 0 {
+			t.Fatalf("%s: launch exit %d, stderr %q", name, r.code, r.stderr)
+		}
+		c := s.launched()
+		if !slices.Equal(c.argv, []string{"codex", "-p", "aiven"}) {
+			t.Errorf("%s: argv %q", name, c.argv)
+		}
+		if v, ok := c.envVar(creds.EnvVar); ok {
+			t.Errorf("%s: %s = %q, want unset", name, creds.EnvVar, v)
+		}
+		if _, err := os.Stat(s.keyPath()); !os.IsNotExist(err) {
+			t.Errorf("%s: a key file exists: %v", name, err)
+		}
+	}
+}
+
+// Wiring for the key does not start a sign-in launch, and sign-in wiring does not start a key launch: each names the
+// setup command that rewires it, with the sign-in selection kept.
+func TestCodexLaunchRefusesTheOtherCredentialsWiring(t *testing.T) {
+	t.Parallel()
+	s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid).configured("codex")
+	s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
+	r := s.run("launch", "--profile", "work", "--project", signInProject, "codex")
+	if r.code != 1 || len(s.runner.calls) != 0 ||
+		!strings.Contains(r.stderr, "setup codex --idp --profile work --project "+signInProject) {
+		t.Errorf("key wiring: exit %d, calls %d, stderr %q", r.code, len(s.runner.calls), r.stderr)
+	}
+	s = newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+	s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
+	if r := s.run("setup", "codex", "--idp", "--profile", "work", "--yes"); r.code != 0 {
+		t.Fatalf("setup exit %d, stderr %q", r.code, r.stderr)
+	}
+	if r := s.run("launch", "codex"); r.code != 1 || len(s.runner.calls) != 0 ||
+		!strings.Contains(r.stderr, "incompatible") {
+		t.Errorf("sign-in wiring: exit %d, calls %d, stderr %q", r.code, len(s.runner.calls), r.stderr)
+	}
 }
 
 func TestCodexMergeKeepsUserConfigAndDropsLegacyProfile(t *testing.T) {

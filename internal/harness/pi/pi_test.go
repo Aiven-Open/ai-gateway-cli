@@ -83,6 +83,99 @@ func setUp(t *testing.T, in harness.Input) harness.Plan {
 	return plan
 }
 
+const project = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+// aivenOf is the aiven provider in models.json as f plans it.
+func aivenOf(t *testing.T, f harness.File) map[string]any {
+	t.Helper()
+	providers, _ := decode(t, f)["providers"].(map[string]any)
+	aiven, _ := providers["aiven"].(map[string]any)
+	return aiven
+}
+
+// With a sign-in profile the provider runs the token command for the profile, which pi runs through its shell, and
+// sends the pinned project; a single-project profile sends no selector, and a key setup afterwards drops the selector
+// with the rest of the provider. A launcher path with a space and a quote still runs as that one program.
+func TestSetupWithASignInProfileRunsTheTokenCommand(t *testing.T) {
+	t.Parallel()
+	for name, projectID := range map[string]string{"project pinned": project, "single project": ""} {
+		in := input(t)
+		dir := filepath.Join(t.TempDir(), "it's my tools")
+		launcher := filepath.Join(dir, "aiven-ai-gateway")
+		write(t, launcher, "#!/bin/sh\nprintf 'token-for %s\\n' \"$3\"\n")
+		if err := os.Chmod(launcher, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		in.IdP = &harness.IdP{Profile: "work", ProjectID: projectID, Command: launcher, Gateway: baseURL}
+		plan := setUp(t, in)
+		if !plan.UsesIdP {
+			t.Errorf("%s: plan does not claim the sign-in", name)
+		}
+		aiven := aivenOf(t, plan.Files[0])
+		apiKey, _ := aiven["apiKey"].(string)
+		headers, _ := aiven["headers"].(map[string]any)
+		if !strings.HasPrefix(apiKey, "!") ||
+			projectID != "" && !reflect.DeepEqual(headers, map[string]any{"X-Aiven-Project": projectID}) ||
+			projectID == "" && aiven["headers"] != nil {
+			t.Errorf("%s: aiven = %v", name, aiven)
+		}
+		if runtime.GOOS != "windows" {
+			if out, err := exec.Command("/bin/sh", "-c", strings.TrimPrefix(apiKey, "!")).
+				Output(); err != nil ||
+				string(out) != "token-for work\n" {
+				t.Errorf("%s: the token command printed %q, %v", name, out, err)
+			}
+		}
+		f := plan.Files[0]
+		if !f.Reference("apikey", apiKey) || !f.Reference("x-aiven-project", project) ||
+			f.Reference("apikey", pi.APIKey(baseURL)) {
+			t.Errorf("%s: the preview reference does not match the sign-in wiring", name)
+		}
+		if needsEnv, err := pi.Ready(in.UserHome, baseURL, in.IdP); err != nil || needsEnv {
+			t.Errorf("%s: Ready = %v, %v", name, needsEnv, err)
+		}
+		if _, err := pi.Ready(in.UserHome, baseURL, nil); err == nil {
+			t.Errorf("%s: a key launch accepted the token command", name)
+		}
+		other := *in.IdP
+		other.ProjectID = "1f8fad5b-d9cb-469f-a165-70867728950e"
+		if _, err := pi.Ready(
+			in.UserHome,
+			baseURL,
+			&other,
+		); err == nil ||
+			!strings.Contains(err.Error(), "selects project") {
+			t.Errorf("%s: Ready for another project: %v", name, err)
+		}
+		if launch, err := pi.Launch(in); err != nil || !launch.UsesIdP || launch.Env != nil {
+			t.Errorf("%s: launch %+v, %v", name, launch, err)
+		}
+		in.IdP = nil
+		if aiven := aivenOf(
+			t,
+			setUp(t, in).Files[0],
+		); aiven["headers"] != nil ||
+			aiven["apiKey"] != pi.APIKey(baseURL) {
+			t.Errorf("%s: key setup after sign-in: %v", name, aiven)
+		}
+	}
+}
+
+// Ready with a sign-in profile does not take the key variable in place of the token command.
+func TestReadyWithASignInProfileRefusesTheKeyVariable(t *testing.T) {
+	t.Parallel()
+	in := input(t)
+	write(t, agentPath(in, "models.json"), `{"providers":{"aiven":{"apiKey":"$`+creds.EnvVar+
+		`","models":[{"id":"glm","api":"openai-completions","baseUrl":"`+baseURL+`/v1"}]}}}`)
+	if _, err := pi.Ready(
+		in.UserHome,
+		baseURL,
+		&harness.IdP{Profile: "work", Command: "/bin/x", Gateway: baseURL},
+	); err == nil {
+		t.Error("Ready accepted the key variable for a sign-in profile")
+	}
+}
+
 func TestSetupAddsTheProviderWithEachModelOnItsProtocol(t *testing.T) {
 	in := input(t)
 	plan := setUp(t, in)
@@ -291,14 +384,14 @@ func TestLaunchAddsTheDefaultModelOnlyWithoutNativeArgs(t *testing.T) {
 
 func TestReadyChecksEachModelsProtocolAndTheKeySource(t *testing.T) {
 	in := input(t)
-	if _, err := pi.Ready(in.UserHome, baseURL); err == nil {
+	if _, err := pi.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready before setup")
 	}
 	setUp(t, in)
-	if needsEnv, err := pi.Ready(in.UserHome, baseURL); err != nil || needsEnv {
+	if needsEnv, err := pi.Ready(in.UserHome, baseURL, nil); err != nil || needsEnv {
 		t.Errorf("Ready after setup = %v, %v", needsEnv, err)
 	}
-	if _, err := pi.Ready(in.UserHome, "https://other.example"); err == nil {
+	if _, err := pi.Ready(in.UserHome, "https://other.example", nil); err == nil {
 		t.Error("Ready for another gateway")
 	}
 	wired := agentPath(in, "models.json")
@@ -311,7 +404,7 @@ func TestReadyChecksEachModelsProtocolAndTheKeySource(t *testing.T) {
 		wired,
 		strings.ReplaceAll(string(data), creds.Rel(baseURL), creds.Rel(config.DefaultBaseURL)),
 	)
-	if _, err := pi.Ready(in.UserHome, baseURL); err == nil {
+	if _, err := pi.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready with another gateway's key helper")
 	}
 	write(t, wired, string(data))
@@ -320,7 +413,7 @@ func TestReadyChecksEachModelsProtocolAndTheKeySource(t *testing.T) {
 		`","models":[{"id":"glm"},{"id":"claude-sonnet","api":"anthropic-messages","baseUrl":"` + baseURL + `"}]}}}`
 	for _, value := range []string{"$" + creds.EnvVar, "${" + creds.EnvVar + "}"} {
 		write(t, path, strings.Replace(manual, "$"+creds.EnvVar, value, 1))
-		if needsEnv, err := pi.Ready(in.UserHome, baseURL); err != nil || !needsEnv {
+		if needsEnv, err := pi.Ready(in.UserHome, baseURL, nil); err != nil || !needsEnv {
 			t.Errorf("Ready with environment reference %q = %v, %v", value, needsEnv, err)
 		}
 	}
@@ -331,13 +424,13 @@ func TestReadyChecksEachModelsProtocolAndTheKeySource(t *testing.T) {
 		"no models":                   `{"providers":{"aiven":{"apiKey":"$` + creds.EnvVar + `","models":[]}}}`,
 	} {
 		write(t, path, data)
-		if _, err := pi.Ready(in.UserHome, baseURL); err == nil {
+		if _, err := pi.Ready(in.UserHome, baseURL, nil); err == nil {
 			t.Errorf("Ready with %s", name)
 		}
 	}
 	write(t, path, manual)
 	write(t, agentPath(in, "settings.json"), `{`)
-	if _, err := pi.Ready(in.UserHome, baseURL); err == nil {
+	if _, err := pi.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready with unreadable settings")
 	}
 }
@@ -347,7 +440,7 @@ func TestReadyAndLaunchRefuseAMissingHome(t *testing.T) {
 	in := input(t)
 	setUp(t, in)
 	t.Chdir(in.UserHome)
-	if _, err := pi.Ready("", baseURL); err == nil || !errors.Is(err, config.ErrNoHome) {
+	if _, err := pi.Ready("", baseURL, nil); err == nil || !errors.Is(err, config.ErrNoHome) {
 		t.Errorf("Ready without a home: %v", err)
 	}
 	in.UserHome = ""

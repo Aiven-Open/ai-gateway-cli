@@ -1699,6 +1699,78 @@ func TestClaudeModelListsPrintCatalogueTextWithoutControlCharacters(t *testing.T
 	}
 }
 
+// Both Claude model pickers (inline and plain) and projectOverrideNote carry the active --profile
+// and --project selection during setup --idp while keeping the short key-mode command unchanged.
+func TestClaudeAdHocAndProjectOverrideNotesKeepSignInSelection(t *testing.T) {
+	t.Parallel()
+	const project = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	table := []models.Model{{Alias: "claude-sonnet-5-5", Owner: "Anthropic"}}
+	for _, tc := range []struct {
+		name, profile, project, wantLaunch string
+	}{
+		{"static key", "", "", "my-aig claude"},
+		{"sign-in profile", "work", "", "my-aig launch --profile work claude"},
+		{
+			"sign-in profile with project override",
+			"work",
+			project,
+			"my-aig launch --profile work --project " + project + " claude",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			wantNote := "Other granted models still work with " + tc.wantLaunch + " --model <id>."
+
+			var inlineErr strings.Builder
+			sel := &scriptedSelector{answers: []selectAnswer{{picked: []int{0}}}}
+			pInline := presenter{
+				ui:      newUI(&inlineErr, false, nil, true),
+				inline:  sel,
+				cmd:     "my-aig",
+				profile: tc.profile,
+				project: tc.project,
+			}
+			if _, err := pickClaudeModels(Deps{}, pInline, table, nil); err != nil {
+				t.Fatalf("inline pickClaudeModels: %v", err)
+			}
+			if !strings.Contains(inlineErr.String(), wantNote) {
+				t.Errorf("inline picker stderr lacks %q:\n%s", wantNote, inlineErr.String())
+			}
+
+			var plainErr strings.Builder
+			plainDeps := Deps{Prompter: &plainSetupPrompter{answers: []string{"1"}}, Stderr: &plainErr}
+			pPlain := presenter{
+				ui:      newUI(&plainErr, false, nil, true),
+				cmd:     "my-aig",
+				profile: tc.profile,
+				project: tc.project,
+			}
+			if _, err := pickClaudeModelsPlain(
+				plainDeps,
+				pPlain,
+				table,
+				[]string{"claude-sonnet-5-5"},
+				nil,
+			); err != nil {
+				t.Fatalf("plain pickClaudeModelsPlain: %v", err)
+			}
+			if !strings.Contains(plainErr.String(), wantNote) {
+				t.Errorf("plain picker stderr lacks %q:\n%s", wantNote, plainErr.String())
+			}
+
+			note := projectOverrideNote(
+				config.Env{UserHome: "/home/u"},
+				pInline.launchCmd("claude"),
+				configuredModel{overrideFile: "/proj/.claude/settings.local.json", overrideModel: "retired"},
+			)
+			wantOverride := tc.wantLaunch + " ignores that model, plain claude started here uses it"
+			if !strings.Contains(note, wantOverride) {
+				t.Errorf("projectOverrideNote = %q, want %q", note, wantOverride)
+			}
+		})
+	}
+}
+
 // openWeightSixCatalogue grants six open-weight models and no Claude model.
 const openWeightSixCatalogue = `[
 	{"id":"glm-5","owned_by":"Z.ai"},

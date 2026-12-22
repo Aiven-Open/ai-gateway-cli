@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -327,9 +328,7 @@ func TestLoginIdPChecksTheTokenThenSavesTheProfile(t *testing.T) {
 	}
 	r = s.run("login", "--idp", "--profile", "work", "--project", signInProject)
 	if r.code != 0 || !strings.Contains(r.stdout, "claude-sonnet") ||
-		!strings.Contains(r.stderr, "doctor --profile work") ||
-		!strings.Contains(r.stderr, "token --profile work") ||
-		strings.Contains(r.stderr, "setup <harness> --idp") ||
+		!strings.Contains(r.stderr, "setup <harness> --idp --profile work") ||
 		strings.Contains(r.stdout+r.stderr, signInProjects) {
 		t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
@@ -564,11 +563,27 @@ func TestDoctorFailsAnExpiredSignIn(t *testing.T) {
 	}
 }
 
-// Until a harness writes a token helper, a sign-in profile cannot start it: launch refuses before anything runs,
-// whether or not key wiring exists, and never recommends running setup <tool> --idp.
+// A key setup is not a sign-in setup: launch --profile refuses each tool's key wiring before anything runs, rather than
+// start it with the saved key.
+func TestLaunchWithAProfileRefusesKeyWiring(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"claude", "codex", "pi", "omp"} {
+		s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid).configured(tool)
+		s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
+		r := s.run("launch", "--profile", "work", tool)
+		if r.code != 1 || len(s.runner.calls) != 0 ||
+			!strings.Contains(r.stderr, "--idp --profile work") {
+			t.Errorf("%s: exit %d, calls %d, stderr %q", tool, r.code, len(s.runner.calls), r.stderr)
+		}
+	}
+}
+
+// GitHub Copilot CLI and OpenCode have no sign-in adapter: launch --profile refuses them before
+// asking the gateway for anything, whether or not key setup exists, and never recommends running
+// setup <tool> --idp.
 func TestLaunchWithAProfileRefusesAHarnessWithoutSignIn(t *testing.T) {
 	t.Parallel()
-	for _, tool := range []string{"claude", "codex", "copilot", "pi", "opencode", "omp"} {
+	for _, tool := range []string{"copilot", "opencode"} {
 		for _, configured := range []bool{false, true} {
 			g := newGatewayDouble(t)
 			s := newSession(t, g)
@@ -579,7 +594,7 @@ func TestLaunchWithAProfileRefusesAHarnessWithoutSignIn(t *testing.T) {
 			before := len(g.journal())
 			r := s.run("launch", "--profile", "work", tool)
 			if r.code != 1 || len(s.runner.calls) != 0 ||
-				!strings.Contains(r.stderr, "cannot use a sign-in profile yet") ||
+				!strings.Contains(r.stderr, tool+" cannot use a sign-in profile yet") ||
 				strings.Contains(r.stderr, "setup "+tool+" --idp") ||
 				len(g.journal()) != before {
 				t.Errorf("%s (configured=%t): exit %d, calls %d, gateway %d, stderr %q",
@@ -587,6 +602,10 @@ func TestLaunchWithAProfileRefusesAHarnessWithoutSignIn(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestLaunchWithAProfileRefusesMalformedFlags(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -607,7 +626,7 @@ func TestLaunchWithAProfileRefusesAHarnessWithoutSignIn(t *testing.T) {
 // the refused setup <tool> --idp command.
 func TestSetupWithAProfileRefusesAHarnessWithoutSignIn(t *testing.T) {
 	t.Parallel()
-	for _, tool := range []string{"claude", "codex", "copilot", "pi", "opencode", "omp"} {
+	for _, tool := range []string{"copilot", "opencode"} {
 		g := newGatewayDouble(t)
 		s := newSession(t, g)
 		s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
@@ -683,10 +702,11 @@ func TestTokenServesOnlyJWTsWithObjectClaims(t *testing.T) {
 	}
 }
 
-// Until a harness has a sign-in adapter, a missing-harness hint never recommends setup <tool> --idp;
-// key-mode launch keeps the plain setup command.
+// The command printed for a harness that is not installed repeats the sign-in selection when the
+// harness supports sign-in, and omits --idp when it does not.
 func TestMissingHarnessHintKeepsTheSignInSelection(t *testing.T) {
 	t.Parallel()
+	const want = "install it, then run aiven-ai-gateway setup codex --idp --profile work --project " + signInProject
 	for _, args := range [][]string{
 		{"setup", "codex", "--idp", "--profile", "work", "--project", signInProject},
 		{"launch", "--profile", "work", "--project", signInProject, "codex"},
@@ -695,9 +715,26 @@ func TestMissingHarnessHintKeepsTheSignInSelection(t *testing.T) {
 		s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
 		s.runner.missing = []string{"codex"}
 		r := s.run(args...)
-		if r.code != 1 || strings.Contains(r.stderr, "setup codex --idp") {
-			t.Errorf("%s: exit %d, stderr %q; must not advertise unavailable --idp setup",
-				args[0], r.code, r.stderr)
+		if r.code != 1 || !strings.Contains(r.stderr, want) {
+			t.Errorf("%s: exit %d, stderr %q; want %q", args[0], r.code, r.stderr, want)
+		}
+		if strings.Contains(r.stderr, "then run aiven-ai-gateway setup codex\n") {
+			t.Errorf("%s: a hint drops the selection: %q", args[0], r.stderr)
+		}
+	}
+	for _, tool := range []string{"copilot", "opencode"} {
+		for _, args := range [][]string{
+			{"setup", tool, "--idp", "--profile", "work", "--project", signInProject},
+			{"launch", "--profile", "work", "--project", signInProject, tool},
+		} {
+			s := newSession(t, newGatewayDouble(t))
+			s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
+			s.runner.missing = []string{tool}
+			r := s.run(args...)
+			if r.code != 1 || strings.Contains(r.stderr, "setup "+tool+" --idp") {
+				t.Errorf("%s %s: exit %d, stderr %q; must not advertise unavailable --idp setup",
+					args[0], tool, r.code, r.stderr)
+			}
 		}
 	}
 	s := newSession(t, newGatewayDouble(t))
@@ -1022,5 +1059,205 @@ func TestDoctorRefusesShortLivedExecHelperToken(t *testing.T) {
 	tr := s.run("token", "--profile", "work", "--gateway", s.env.BaseURL)
 	if tr.code != 1 || tr.stdout != "" || !strings.Contains(tr.stderr, "expires too soon") {
 		t.Errorf("token: exit %d, stdout %q, stderr %q", tr.code, tr.stdout, tr.stderr)
+	}
+}
+
+// P21: setup --idp writes only after approval. Declining writes nothing, not even preferences; approving writes the
+// harness files with the project selected and never a key file.
+func TestSetupWithAProfileWritesNothingUntilApproved(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		answer  string
+		written bool
+		want    string
+	}{
+		{name: "declined", answer: "n", want: "Codex       declined; no files written\n"},
+		{name: "approved", answer: "", written: true, want: "Codex       configured\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := newGatewayDouble(t)
+			s := newSession(t, g)
+			p := s.pkceProfile()
+			p.ProjectID = signInProject
+			s.signedIn("work", p, signInProjects, signInExpiry)
+			s.deps.Prompter = &answerPrompter{answer: tc.answer}
+			before := s.homeSnapshot()
+			r := s.run("setup", "codex", "--idp", "--profile", "work")
+			if r.code != 0 || !strings.Contains(r.stderr, tc.want) ||
+				!strings.Contains(r.stderr, "sign-in profile work; no key file is read or written") ||
+				strings.Contains(r.stdout+r.stderr, signInProjects) {
+				t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+			}
+			after := s.homeSnapshot()
+			if !tc.written {
+				if len(after) != len(before) {
+					t.Fatalf("declined setup changed files: before %d, after %d", len(before), len(after))
+				}
+				for path, data := range before {
+					if after[path] != data {
+						t.Errorf("declined setup changed %s", path)
+					}
+				}
+			} else if _, err := os.Stat(filepath.Join(s.fakeHome, ".codex/aiven.config.toml")); err != nil {
+				t.Errorf("approved setup did not write the codex profile: %v", err)
+			}
+			if _, err := os.Stat(s.keyPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("setup --idp touched a key file: %v", err)
+			}
+			for _, req := range g.journal() {
+				if req.Header.Get(gateway.ProjectHeader) != signInProject {
+					t.Errorf("%s %s selected %q, want %q",
+						req.Method, req.URL.Path, req.Header.Get(gateway.ProjectHeader), signInProject)
+				}
+			}
+		})
+	}
+}
+
+func TestIdPSetupBannerAndLaunchShorthand(t *testing.T) {
+	t.Parallel()
+	g := newGatewayDouble(t)
+	s := newSession(t, g)
+	prof := s.pkceProfile()
+	prof.ProjectID = signInProject
+	s.signedIn("work", prof, signInProjects, signInExpiry)
+
+	r := s.run("setup", "codex", "--idp", "--profile", "work", "--yes")
+	if r.code != 0 {
+		t.Fatalf("setup --idp: exit %d, stderr:\n%s", r.code, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "using your corporate sign-in") ||
+		strings.Contains(r.stderr, "Checks your key") {
+		t.Errorf("setup --idp printed wrong intro banner:\n%s", r.stderr)
+	}
+	if strings.Contains(r.stderr, "Basic protocol checks") {
+		t.Errorf("setup --idp repeated passing protocol checks:\n%s", r.stderr)
+	}
+
+	lr := s.run("--profile", "work", "codex", "exec", "hi")
+	if lr.code != 0 {
+		t.Fatalf("--profile shorthand launch: exit %d, stderr:\n%s", lr.code, lr.stderr)
+	}
+}
+
+func TestDoctorWarnsOnPiSavedCredentialConflict(t *testing.T) {
+	t.Parallel()
+	s := newSession(t, newGatewayDouble(t))
+	prof := s.pkceProfile()
+	prof.ProjectID = signInProject
+	s.signedIn("work", prof, signInProjects, signInExpiry)
+	writeFile(
+		t,
+		filepath.Join(s.fakeHome, ".pi", "agent", "auth.json"),
+		`{"aiven":{"type":"api_key","key":"sk-saved-conflict"}}`,
+	)
+	dr := s.run("doctor", "--profile", "work")
+	if dr.code != 0 {
+		t.Fatalf("doctor: exit %d, stdout:\n%s\nstderr:\n%s", dr.code, dr.stdout, dr.stderr)
+	}
+	for _, want := range []string{"Pi", "WARN", "auth.json holds a credential saved for aiven", "/logout"} {
+		if !strings.Contains(dr.stdout, want) {
+			t.Errorf("doctor stdout missing %q:\n%s", want, dr.stdout)
+		}
+	}
+	if strings.Contains(dr.stdout, "sk-saved-conflict") {
+		t.Errorf("doctor leaked saved key:\n%s", dr.stdout)
+	}
+}
+
+// setup and launch enforce idp.MinHelperTTL consistently with token: a local exec helper whose
+// token expires in 120 s is refused by setup (writing nothing), launch (dispatching nothing), and
+// token (printing zero stdout bytes).
+func TestSignInSetupAndLaunchRejectUnusableHelperLifetime(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX token helper")
+	}
+	t.Parallel()
+	s := newSession(t, newGatewayDouble(t))
+	s.deps.Now = time.Now
+	shortTok := testJWT(`{"sub":"short-lived"}`)
+	command := helperScript(t, fmt.Sprintf(`echo '{"access_token":%q,"expires_in":120}'`, shortTok))
+	if err := idp.SaveProfile(
+		t.Context(),
+		s.fakeHome,
+		"work",
+		execProfile(s.env.BaseURL, command),
+	); err != nil {
+		t.Fatal(err)
+	}
+	before := s.homeSnapshot()
+	setup := s.run("setup", "codex", "--idp", "--profile", "work", "--yes")
+	if setup.code != 1 || !strings.Contains(setup.stderr, "expires too soon") {
+		t.Errorf("setup: exit %d, stderr %q; want exit 1 with expires too soon", setup.code, setup.stderr)
+	}
+	if after := s.homeSnapshot(); !maps.Equal(before, after) {
+		t.Errorf("refused setup modified files")
+	}
+	token := s.run("token", "--profile", "work", "--gateway", s.env.BaseURL)
+	if token.code != 1 || token.stdout != "" || !strings.Contains(token.stderr, "expires too soon") {
+		t.Errorf("token: exit %d, stdout %q, stderr %q; want exit 1, empty stdout, expires too soon",
+			token.code, token.stdout, token.stderr)
+	}
+	// Even with a valid sign-in Codex config already on disk, launch refuses the short-lived token.
+	validHelper := helperScript(
+		t,
+		fmt.Sprintf(`echo '{"access_token":%q,"expires_in":3600}'`, signInToken),
+	)
+	if err := idp.SaveProfile(
+		t.Context(),
+		s.fakeHome,
+		"work",
+		execProfile(s.env.BaseURL, validHelper),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.run("setup", "codex", "--idp", "--profile", "work", "--yes"); r.code != 0 {
+		t.Fatalf("seed valid codex sign-in setup: exit %d, stderr %q", r.code, r.stderr)
+	}
+	if err := idp.SaveProfile(
+		t.Context(),
+		s.fakeHome,
+		"work",
+		execProfile(s.env.BaseURL, command),
+	); err != nil {
+		t.Fatal(err)
+	}
+	launch := s.run("launch", "--profile", "work", "codex", "exec", "fixture")
+	if launch.code != 1 || len(s.runner.calls) != 0 ||
+		!strings.Contains(launch.stderr, "expires too soon") {
+		t.Errorf("launch: exit %d, calls %d, stderr %q; want exit 1, 0 calls, expires too soon",
+			launch.code, len(s.runner.calls), launch.stderr)
+	}
+}
+
+// setup --idp rejects a saved PKCE profile whose cached access token has 120 s left without
+// spending its rotating refresh grant, calling the gateway, or writing any files.
+func TestSetupRejectsShortLivedPKCEWithoutSpendingGrant(t *testing.T) {
+	t.Parallel()
+	g := newGatewayDouble(t)
+	s := newSession(t, g)
+	now := signInExpiry.Add(-120 * time.Second)
+	s.deps.Now = func() time.Time { return now }
+	prof := s.pkceProfile()
+	if err := idp.SaveProfile(t.Context(), s.fakeHome, "work", prof); err != nil {
+		t.Fatal(err)
+	}
+	cache := idp.Cache{UserHome: s.fakeHome, Now: s.deps.Now}
+	if err := cache.Store(t.Context(), idp.CacheKey("work", prof), idp.TokenSet{
+		AccessToken: signInToken, ExpiresAt: signInExpiry, RefreshToken: "fixture-grant",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	spent := rotatingIdP(s, "fixture-grant")
+	before := s.homeSnapshot()
+	r := s.run("setup", "codex", "--idp", "--profile", "work", "--yes")
+	if r.code != 1 || !strings.Contains(r.stderr, "expires too soon") ||
+		!maps.Equal(before, s.homeSnapshot()) || len(g.journal()) != 0 || len(*spent) != 0 {
+		t.Errorf(
+			"setup: exit %d, changed=%t, gateway=%d, spent=%q, stderr=%q",
+			r.code, !maps.Equal(before, s.homeSnapshot()), len(g.journal()), *spent, r.stderr,
+		)
 	}
 }

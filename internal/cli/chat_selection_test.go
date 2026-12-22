@@ -204,3 +204,29 @@ func TestSetupRefusesAClaudeSettingThatSelectsANonChatModel(t *testing.T) {
 		t.Errorf("key file stat err = %v, want the key unsaved", err)
 	}
 }
+
+// A sign-in whose project grants only non-chat models is refused before any probe, and the refusal
+// says the project grants no chat model rather than no model at all.
+func TestSignInSetupNamesAProjectWithoutChatModels(t *testing.T) {
+	t.Parallel()
+
+	gw := newCatalogMockGateway(t, catalogGatewayOpts{
+		entries: []string{nonChatEntry("a-vectorizer", "embedding")},
+	})
+	s := newCatalogSession(t, gw)
+	profile := s.pkceProfile()
+	profile.ProjectID = signInProject
+	s.signedIn("work", profile, signInProjects, signInExpiry)
+	result := s.run("setup", "pi", "--idp", "--profile", "work", "--yes", "--plain")
+	if result.code == 0 || len(gw.recordedProbes()) != 0 {
+		t.Errorf("setup pi --idp exit = %d, probes %+v; want a refusal before any probe",
+			result.code, gw.recordedProbes())
+	}
+	if !strings.Contains(result.stderr, "the sign-in grants no chat models in this project") ||
+		strings.Contains(result.stderr, "the sign-in grants no models") {
+		t.Errorf("setup pi --idp stderr does not name the missing chat model:\n%s", result.stderr)
+	}
+	if _, err := os.Stat(s.keyPath()); !os.IsNotExist(err) {
+		t.Errorf("key file stat err = %v, want no key written", err)
+	}
+}

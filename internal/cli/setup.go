@@ -50,7 +50,7 @@ var setupTools = map[string]struct {
 		},
 		"pi",
 		[]string{"PI_CODING_AGENT_DIR"},
-		false,
+		true,
 	},
 	"opencode": {
 		userConfig(opencode.Setup),
@@ -67,7 +67,7 @@ var setupTools = map[string]struct {
 		func(config.Env, []models.Model, harness.ModelSelection) string { return "codex -p aiven" },
 		"codex",
 		[]string{"CODEX_HOME"},
-		false,
+		true,
 	},
 	"copilot": {
 		userConfig(copilot.Setup),
@@ -87,7 +87,7 @@ var setupTools = map[string]struct {
 		},
 		"claude",
 		[]string{"CLAUDE_CONFIG_DIR"},
-		false,
+		true,
 	},
 	"omp": {
 		userConfig(omp.Setup),
@@ -96,7 +96,7 @@ var setupTools = map[string]struct {
 		},
 		"omp",
 		[]string{"PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"},
-		false,
+		true,
 	},
 }
 
@@ -162,14 +162,12 @@ func userConfig(
 	}
 }
 
-// connectClaude does not pass the sign-in profile on: claude.Input has no field for it yet, so a plan for one lacks
-// UsesIdP and setup refuses it.
 func connectClaude(
 	env config.Env,
 	t []models.Model,
 	asDefault bool,
 	sel harness.ModelSelection,
-	_ *harness.IdP,
+	signIn *harness.IdP,
 ) (harness.Plan, error) {
 	return claude.Setup(
 		claude.Input{
@@ -179,6 +177,7 @@ func connectClaude(
 			WorkDir:   env.WorkDir,
 			Default:   asDefault,
 			Selection: sel,
+			IdP:       signIn,
 		},
 	)
 }
@@ -579,7 +578,7 @@ func (s *setupSession) inspectCandidates() {
 		t.plan = plan0
 		t.nativeFile = nativeFileOf(t.snapshot, plan0)
 		t.existing = inspectConfiguredModel(t.out.tool, s.env, s.table, t.snapshot, plan0)
-		t.badge = toolBadge(t.out.tool, s.env, t.existing)
+		t.badge = toolBadge(t.out.tool, s.env, t.existing, s.signIn)
 		if t.existing.overridden() {
 			t.out.note = projectOverrideNote(s.env, s.p.launchCmd(t.out.tool), t.existing)
 		}
@@ -808,13 +807,35 @@ func draftSummary(eligible []*setupTarget, draft map[string]toolDraft) string {
 	return strings.Join(parts, ", ") + " (others: defaults)"
 }
 
-// warnProjectOverrides says once per tool that its project file keeps its own model, which setup leaves alone.
+// warnProjectOverrides says once per tool what setup leaves alone that changes what the tool runs or sends: a project
+// file that keeps its own model, and with a sign-in profile a key OMP saved for aiven.
 func (s *setupSession) warnProjectOverrides(eligible []*setupTarget) {
 	for _, t := range eligible {
 		if t.existing.overridden() {
 			s.p.ui.railWarn(projectOverrideWarning(s.env, t.out.tool, t.existing))
 		}
+		if t.out.tool == "omp" && s.signIn != nil {
+			if msg := ompStoredKeyWarning(s.env.UserHome); msg != "" {
+				s.p.ui.railWarn(msg)
+			}
+		}
 	}
+}
+
+// ompStoredKeyWarning names a key OMP saved for aiven, which OMP may send in place of the sign-in token after the
+// gateway refuses a request, or "" when its store holds none. A store it cannot read is named too, as unchecked.
+func ompStoredKeyWarning(home string) string {
+	path := safe(filepath.Join(home, filepath.FromSlash(omp.AgentDB)))
+	found, err := omp.StoredKey(home)
+	switch {
+	case err != nil:
+		return "OMP: could not check " + path + " for a saved aiven key: " + err.Error()
+	case found:
+		return "OMP: " + path + " may hold an API key saved for aiven, which OMP can send " +
+			"instead of the sign-in token after the gateway refuses a request. " +
+			"Remove it in omp with /logout, choosing aiven."
+	}
+	return ""
 }
 
 func (s *setupSession) runBeatModels(
