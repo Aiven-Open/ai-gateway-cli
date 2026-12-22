@@ -518,12 +518,16 @@ func TestDoctorChecksClaimsAndModelAccessForTheProject(t *testing.T) {
 	withProject.ProjectID = signInProject
 	s.signedIn("work", withProject, signInProjects, signInExpiry)
 	s.signedIn("noproject", s.pkceProfile(), signInProjects, signInExpiry)
+	wantExe, err := filepath.Abs("/usr/bin/aiven-ai-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := s.run("doctor", "--profile", "work")
 	for _, want := range []string{
 		"iss: https://idp.example", "aud: api://gateway",
 		"project: " + signInProject + ", sent as X-Aiven-Project",
 		"group overage", "more than the 5m0s refresh margin", "GET /v1/models: 1 models",
-		"tools run /usr/bin/aiven-ai-gateway",
+		"tools run " + wantExe,
 	} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("doctor stdout lacks %q:\n%s", want, r.stdout)

@@ -255,16 +255,17 @@ func TestLoadProfilesCreatesNothing(t *testing.T) {
 
 func TestProfileSourceMatchesItsProvider(t *testing.T) {
 	t.Parallel()
+	cmd := filepath.Join(t.TempDir(), "helper")
 	exec := idp.Profile{
 		BaseURL: "https://ai.aiven.io", Mode: idp.ModeOIDC, Provider: idp.Exec,
-		Exec: &idp.ExecConfig{Command: "/usr/local/bin/helper", Args: []string{"-q"}},
+		Exec: &idp.ExecConfig{Command: cmd, Args: []string{"-q"}},
 	}
 	src, err := exec.Source(nil, []string{"A=1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := idp.ExecSource{
-		Command: "/usr/local/bin/helper",
+		Command: cmd,
 		Args:    []string{"-q"},
 		Environ: []string{"A=1"},
 	}
