@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+// ErrChanged means a file was replaced between its inspection and its open. An atomic replacement by another process
+// causes it too, so a reader may retry; what the retry finds is checked again.
+var ErrChanged = errors.New("changed while it was read")
+
 // WriteAtomic writes data to path with mode through an exclusive temp file in the same directory and a rename,
 // creating missing parent directories 0700.
 func WriteAtomic(path string, data []byte, mode os.FileMode) error {
@@ -39,7 +43,12 @@ type Dir struct {
 // OpenDir opens the directory rel below base one component at a time, creating missing ones 0700. A component that
 // is a symlink or not a directory is refused, so the directory opened is the one rel names, even if a component is
 // swapped while it is opened.
-func OpenDir(base, rel string) (*Dir, error) {
+func OpenDir(base, rel string) (*Dir, error) { return openDir(base, rel, true) }
+
+// OpenExistingDir is OpenDir without creating anything: a missing component is an error matching os.ErrNotExist.
+func OpenExistingDir(base, rel string) (*Dir, error) { return openDir(base, rel, false) }
+
+func openDir(base, rel string, create bool) (*Dir, error) {
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		return nil, err
@@ -50,9 +59,12 @@ func OpenDir(base, rel string) (*Dir, error) {
 			continue
 		}
 		path = filepath.Join(path, name)
-		if err := root.Mkdir(name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			_ = root.Close()
-			return nil, err
+		// Without create, the Lstat below reports a missing component.
+		if create {
+			if err := root.Mkdir(name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+				_ = root.Close()
+				return nil, err
+			}
 		}
 		info, err := root.Lstat(name)
 		if err != nil {
@@ -88,6 +100,63 @@ func openChild(root *os.Root, name, path string, info os.FileInfo) (*os.Root, er
 // Close releases the directory.
 func (d *Dir) Close() error { return d.root.Close() }
 
+// Stat describes the directory itself, the one opened, whatever its path now names.
+func (d *Dir) Stat() (os.FileInfo, error) { return d.root.Stat(".") }
+
+// Inspect reports name's permissions and whether it exists, refusing a symlink or anything not a regular file as Read does.
+func (d *Dir) Inspect(name string) (os.FileMode, bool, error) {
+	path := filepath.Join(d.Path, name)
+	info, err := d.root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	return info.Mode().Perm(), true, regular(path, info)
+}
+
+// Remove deletes name from the directory; a missing name is an os.ErrNotExist error.
+func (d *Dir) Remove(name string) error { return d.root.Remove(name) }
+
+// OpenLock opens the regular file name for reading and writing, creating it 0600 (with an owner-only
+// DACL on Windows) when missing, and refuses a symlink or anything else. It also returns the opened
+// file's permission bits so callers can enforce private modes on reopen. A lock taken on it belongs
+// to the same directory as the files read and written through d.
+func (d *Dir) OpenLock(name string) (*os.File, os.FileMode, error) {
+	path := filepath.Join(d.Path, name)
+	// O_CREATE|O_EXCL never follows a symlink, so a file this opens is one it created.
+	f, err := d.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL|readFlags, 0o600)
+	if err == nil {
+		if err := d.setMode(name, f, 0o600); err != nil {
+			_ = f.Close()
+			_ = d.root.Remove(name)
+			return nil, 0, fmt.Errorf("open %s: %w", path, err)
+		}
+		return f, 0o600, nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return nil, 0, fmt.Errorf("open %s: %w", path, err)
+	}
+	info, err := d.root.Lstat(name)
+	if err != nil {
+		return nil, 0, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	if err := regular(path, info); err != nil {
+		return nil, 0, err
+	}
+	if f, err = d.root.OpenFile(name, os.O_RDWR|readFlags, 0); err != nil {
+		return nil, 0, fmt.Errorf("open %s: %w", path, err)
+	}
+	// os.Root follows a symlink swapped in after the Lstat; the file opened must be the one inspected.
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("%s %w; retry", path, ErrChanged)
+	}
+	return f, opened.Mode().Perm(), nil
+}
+
 func (d *Dir) openRegular(name string) (*os.File, os.FileInfo, error) {
 	path := filepath.Join(d.Path, name)
 	info, err := d.root.Lstat(name)
@@ -111,7 +180,7 @@ func (d *Dir) openRegular(name string) (*os.File, os.FileInfo, error) {
 	}
 	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		_ = f.Close()
-		return nil, nil, fmt.Errorf("%s changed while it was read; retry", path)
+		return nil, nil, fmt.Errorf("%s %w; retry", path, ErrChanged)
 	}
 	return f, opened, nil
 }

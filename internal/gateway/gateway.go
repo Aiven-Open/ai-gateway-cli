@@ -15,7 +15,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -318,13 +317,6 @@ func (b *cancelBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
-// credentialText matches what may be a credential in a gateway message: a bearer token, a value shaped like a known
-// credential, or the value of a field named like one, quoted or bare. The name and the word bearer stay.
-var credentialText = regexp.MustCompile(
-	`(?i)(\bbearer\s+)\S+|` + redact.Token + `|(["']?` + redact.Name +
-		`["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|(?:bearer\s+)?[^\s,;}]+)`,
-)
-
 func newHTTPError(status int, header http.Header, data []byte, key string) *HTTPError {
 	wireCode, code, msg := parseErrorPayload(data, key)
 	var shouldRetry *bool
@@ -397,11 +389,7 @@ func redactErrorText(text, key string) string {
 	if key != "" {
 		text = strings.ReplaceAll(text, key, "[redacted]")
 	}
-	text = redact.JWS(text, func(string) string { return "[redacted]" })
-	return credentialText.ReplaceAllStringFunc(text, func(m string) string {
-		sub := credentialText.FindStringSubmatch(m)
-		return sub[1] + sub[2] + "[redacted]"
-	})
+	return redact.MaskCredentialText(text, "[redacted]")
 }
 
 func isRecognizedWireCode(code string) bool {
