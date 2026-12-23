@@ -65,6 +65,32 @@ func outputLimit(m models.Model) int {
 	return min(fallbackOutput, max(1, *m.Context/4))
 }
 
+// dropAiven removes the aiven provider under key, and key itself once empty.
+func dropAiven(cfg map[string]any, key string) bool {
+	providers, _ := cfg[key].(map[string]any)
+	if _, ok := providers["aiven"]; !ok {
+		return false
+	}
+	if delete(providers, "aiven"); len(providers) == 0 {
+		delete(cfg, key)
+	}
+	return true
+}
+
+// aivenEntry is the aiven provider under `provider`, the key every release reads; it is nil when
+// there is none. OpenCode v2 lets `providers.aiven` hide it, so a file declaring that is refused.
+func aivenEntry(cfg map[string]any) (map[string]any, error) {
+	v2, _ := cfg["providers"].(map[string]any)
+	if _, ok := v2["aiven"]; ok {
+		return nil, errors.New(
+			"has an Aiven provider under providers, which OpenCode v2 uses instead of provider; rerun setup",
+		)
+	}
+	providers, _ := cfg["provider"].(map[string]any)
+	p, _ := providers["aiven"].(map[string]any)
+	return p, nil
+}
+
 // APIKey makes OpenCode read the key file of the gateway at baseURL when it loads its config. Unlike the other
 // harnesses' helper it has no fallback to the environment.
 func APIKey(baseURL string) string { return "{file:~/" + creds.Rel(baseURL) + "}" }
@@ -107,6 +133,7 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		"options": map[string]string{"baseURL": in.BaseURL + "/v1", "apiKey": APIKey(in.BaseURL)},
 		"models":  list,
 	}
+	dropAiven(cfg, "providers")
 	if _, ok := cfg["$schema"]; !ok {
 		cfg["$schema"] = "https://opencode.ai/config.json"
 	}
@@ -127,7 +154,7 @@ func Setup(in harness.Input) (harness.Plan, error) {
 	return harness.Plan{Files: files}, nil
 }
 
-// dropProvider removes the aiven provider from other, the global file OpenCode reads first, if it declares one. OpenCode
+// dropProvider removes the aiven provider, under either key, from other, the global file OpenCode reads first, if it declares one. OpenCode
 // reads both files, so an old provider there would outlive setup's changes to the one it edits.
 func dropProvider(other string) (*harness.File, error) {
 	if other == "" {
@@ -137,12 +164,9 @@ func dropProvider(other string) (*harness.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	providers, _ := cfg["provider"].(map[string]any)
-	if _, ok := providers["aiven"]; !ok {
+	v1, v2 := dropAiven(cfg, "provider"), dropAiven(cfg, "providers")
+	if !v1 && !v2 {
 		return nil, nil
-	}
-	if delete(providers, "aiven"); len(providers) == 0 {
-		delete(cfg, "provider")
 	}
 	data, err := harness.Edit(other, src, cfg)
 	if err != nil {
@@ -287,8 +311,10 @@ func Launch(in harness.Input) (harness.Plan, error) {
 	if err != nil {
 		return harness.Plan{}, err
 	}
-	providers, _ := cfg["provider"].(map[string]any)
-	p, _ := providers["aiven"].(map[string]any)
+	p, err := aivenEntry(cfg)
+	if err != nil {
+		return harness.Plan{}, fmt.Errorf("%s %w", path, err)
+	}
 	list, _ := p["models"].(map[string]any)
 	if injected {
 		if list[alias] == nil {
@@ -346,16 +372,28 @@ func Ready(home, configHome, baseURL string) (bool, error) {
 	if home == "" {
 		return false, config.ErrNoHome
 	}
-	path, _, err := configPath(home, configHome)
+	path, other, err := configPath(home, configHome)
 	if err != nil {
 		return false, err
+	}
+	// OpenCode reads both files, so providers.aiven in the other one hides the entry checked below.
+	if other != "" {
+		otherCfg, err := harness.ReadObject(other)
+		if err != nil {
+			return false, err
+		}
+		if _, err := aivenEntry(otherCfg); err != nil {
+			return false, fmt.Errorf("%s %w", other, err)
+		}
 	}
 	cfg, err := harness.ReadObject(path)
 	if err != nil {
 		return false, err
 	}
-	providers, _ := cfg["provider"].(map[string]any)
-	p, _ := providers["aiven"].(map[string]any)
+	p, err := aivenEntry(cfg)
+	if err != nil {
+		return false, fmt.Errorf("%s %w", path, err)
+	}
 	options, _ := p["options"].(map[string]any)
 	list, _ := p["models"].(map[string]any)
 	if p["npm"] != "@ai-sdk/openai-compatible" || options["baseURL"] != baseURL+"/v1" ||

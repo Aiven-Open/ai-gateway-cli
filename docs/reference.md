@@ -505,6 +505,10 @@ Aiven provider left in `opencode.json`. Setup and launch refuse a relative
 `XDG_CONFIG_HOME`, which OpenCode would resolve against the directory each
 session starts in.
 
+Setup writes `provider.aiven`, which both OpenCode v1 and v2 read, and removes
+`providers.aiven`, which v2 would read instead. Launch refuses a file that has
+`providers.aiven` until setup is rerun.
+
 ### Pi and OMP
 
 Pi setup updates `~/.pi/agent/models.json`, plus `~/.pi/agent/settings.json`

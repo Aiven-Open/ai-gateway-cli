@@ -107,6 +107,10 @@ configuration files:
 | OpenCode | Aiven provider in `~/.config/opencode/opencode.json`, or `opencode.jsonc` when it exists; `$XDG_CONFIG_HOME/opencode` when set | `opencode` (when default); `opencode run -m aiven/<alias> ...` or, on OpenCode v2, `opencode mini -m aiven/<alias>` |
 | OMP | Aiven provider in `~/.omp/agent/models.yml` (or existing `models.yaml`) | `omp --model aiven/<alias>` |
 
+OpenCode setup removes `providers.aiven` and keeps a backup of the file; custom
+options there are not copied over. Launch asks you to rerun setup if the entry
+is there.
+
 Pi and OMP copy catalogue prices when the input and output rates are valid
 and at least one input, output or cache rate is positive.
 
