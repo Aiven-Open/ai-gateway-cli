@@ -26,15 +26,20 @@ type Terminal struct {
 	StdoutWidth, StderrWidth func() int
 }
 
-// plainRequested reports a nonempty NO_COLOR or TERM=dumb, which rule out styling and cursor motion.
-func plainRequested(environ []string) bool {
+// envMap reads environ's NAME=value entries; the last of a repeated name wins, as in os/exec.
+func envMap(environ []string) map[string]string {
+	env := make(map[string]string, len(environ))
 	for _, kv := range environ {
 		name, v, _ := strings.Cut(kv, "=")
-		if name == "NO_COLOR" && v != "" || name == "TERM" && v == "dumb" {
-			return true
-		}
+		env[name] = v
 	}
-	return false
+	return env
+}
+
+// plainRequested reports a nonempty NO_COLOR or TERM=dumb, which rule out styling and cursor motion.
+func plainRequested(environ []string) bool {
+	env := envMap(environ)
+	return env["NO_COLOR"] != "" || env["TERM"] == "dumb"
 }
 
 // ui renders already redacted, human-facing text to one stream. Words and layout carry every meaning; colour only
