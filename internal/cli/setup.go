@@ -26,6 +26,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
+	"github.com/aiven-open/ai-gateway-cli/internal/idp"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
 
@@ -34,10 +35,13 @@ import (
 // A tool with a bin can also be made to use the gateway by default, after which bin alone starts it on Aiven.
 // moved lists variables that redirect the native configuration away from the supported destinations.
 var setupTools = map[string]struct {
-	prepare func(config.Env, []models.Model, bool, harness.ModelSelection) (harness.Plan, error)
-	run     func(config.Env, []models.Model, harness.ModelSelection) string
-	bin     string
-	moved   []string
+	prepare func(
+		config.Env, []models.Model, bool, harness.ModelSelection, *harness.IdP,
+	) (harness.Plan, error)
+	run         func(config.Env, []models.Model, harness.ModelSelection) string
+	bin         string
+	moved       []string
+	supportsIdP bool
 }{
 	"pi": {
 		userConfig(pi.Setup),
@@ -46,6 +50,7 @@ var setupTools = map[string]struct {
 		},
 		"pi",
 		[]string{"PI_CODING_AGENT_DIR"},
+		false,
 	},
 	"opencode": {
 		userConfig(opencode.Setup),
@@ -55,12 +60,14 @@ var setupTools = map[string]struct {
 		nil,
 		"opencode",
 		[]string{"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"},
+		false,
 	},
 	"codex": {
 		userConfig(codex.Setup),
 		func(config.Env, []models.Model, harness.ModelSelection) string { return "codex -p aiven" },
 		"codex",
 		[]string{"CODEX_HOME"},
+		false,
 	},
 	"copilot": {
 		userConfig(copilot.Setup),
@@ -71,6 +78,7 @@ var setupTools = map[string]struct {
 		[]string{
 			"COPILOT_HOME", "COPILOT_PROVIDERS_CONFIG", "COPILOT_PROVIDER_BASE_URL",
 		},
+		false,
 	},
 	"claude": {
 		connectClaude,
@@ -79,6 +87,7 @@ var setupTools = map[string]struct {
 		},
 		"claude",
 		[]string{"CLAUDE_CONFIG_DIR"},
+		false,
 	},
 	"omp": {
 		userConfig(omp.Setup),
@@ -87,7 +96,13 @@ var setupTools = map[string]struct {
 		},
 		"omp",
 		[]string{"PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"},
+		false,
 	},
+}
+
+// supportsSignIn reports whether tool has a sign-in profile adapter.
+func supportsSignIn(tool string) bool {
+	return setupTools[tool].supportsIdP
 }
 
 // claudeDirectCommand formats Claude's direct --settings invocation for the target OS. On Windows it uses the
@@ -123,12 +138,15 @@ func moved(env config.Env, tool string) error {
 
 func userConfig(
 	prepare func(harness.Input) (harness.Plan, error),
-) func(config.Env, []models.Model, bool, harness.ModelSelection) (harness.Plan, error) {
+) func(
+	config.Env, []models.Model, bool, harness.ModelSelection, *harness.IdP,
+) (harness.Plan, error) {
 	return func(
 		env config.Env,
 		t []models.Model,
 		asDefault bool,
 		sel harness.ModelSelection,
+		signIn *harness.IdP,
 	) (harness.Plan, error) {
 		return prepare(
 			harness.Input{
@@ -138,16 +156,20 @@ func userConfig(
 				ConfigHome: env.ConfigHome,
 				Default:    asDefault,
 				Selection:  sel,
+				IdP:        signIn,
 			},
 		)
 	}
 }
 
+// connectClaude does not pass the sign-in profile on: claude.Input has no field for it yet, so a plan for one lacks
+// UsesIdP and setup refuses it.
 func connectClaude(
 	env config.Env,
 	t []models.Model,
 	asDefault bool,
 	sel harness.ModelSelection,
+	_ *harness.IdP,
 ) (harness.Plan, error) {
 	return claude.Setup(
 		claude.Input{
@@ -161,17 +183,30 @@ func connectClaude(
 	)
 }
 
+// errNoSignIn refuses a sign-in profile for a tool whose setup or launch does not use one yet, rather than
+// configuring it with the key file.
+func errNoSignIn(cmd, tool string) error {
+	return fmt.Errorf(
+		"%s cannot use a sign-in profile yet; set it up with a gateway key instead: %s setup %s",
+		tool, cmd, tool,
+	)
+}
+
 const connectPrompt = "Paste your Aiven AI Gateway API key (hidden): "
 
 type setupOptions struct {
 	tool                  string
 	fromStdin, yes, plain bool
+	// idp sets the tools up with sign-in profile, sending project when it is set, instead of a key.
+	idp              bool
+	profile, project string
 }
 
 // parseSetup rejects unknown inputs without echoing a possible pasted credential.
 func parseSetup(args []string, cmd string) (setupOptions, error) {
 	var o setupOptions
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		switch name, _, _ := strings.Cut(a, "="); {
 		case a == "--key-stdin":
 			o.fromStdin = true
@@ -179,6 +214,19 @@ func parseSetup(args []string, cmd string) (setupOptions, error) {
 			o.yes = true
 		case a == "--plain":
 			o.plain = true
+		case a == "--idp":
+			o.idp = true
+		case name == "--profile" || name == "--project":
+			v, next, err := flagValue(args, i, "setup")
+			if err != nil {
+				return setupOptions{}, err
+			}
+			i = next
+			if name == "--profile" {
+				o.profile = v
+			} else {
+				o.project = v
+			}
 		case setupTools[a].prepare != nil && o.tool == "":
 			o.tool = a
 		case name == "--key" || name == "--api-key":
@@ -190,6 +238,22 @@ func parseSetup(args []string, cmd string) (setupOptions, error) {
 				"setup: unexpected argument. Run: " + cmd + " setup --help",
 			)
 		}
+	}
+	switch {
+	case !o.idp && (o.profile != "" || o.project != ""):
+		return setupOptions{}, errors.New("setup: --profile and --project need --idp")
+	case !o.idp:
+		return o, nil
+	case o.fromStdin:
+		return setupOptions{}, errors.New("setup: --idp uses a sign-in profile, not --key-stdin")
+	case o.profile == "":
+		return setupOptions{}, errors.New("setup --idp: --profile <name> is required")
+	case !idp.ValidName(o.profile):
+		return setupOptions{}, errors.New(
+			"setup --idp: a profile name holds only letters, digits, '.', '_' and '-'",
+		)
+	case o.project != "" && !gateway.ValidProject(o.project):
+		return setupOptions{}, errors.New("setup --idp: --project must be a project UUID")
 	}
 	return o, nil
 }
@@ -238,6 +302,13 @@ type setupSession struct {
 	selected   []*setupTarget
 	modelDraft map[string]toolDraft
 	probeCache map[probeKey]probeResult
+	// signIn, with --idp, is the profile the tools are set up with; key then holds its access token, which is
+	// used for the checks and never saved as a key.
+	signIn  *harness.IdP
+	profile idp.Profile
+	// refreshed is the token set the sign-in check obtained without writing the cache, published only once a
+	// change is approved.
+	refreshed *idp.Refreshed
 }
 
 func setup(ctx context.Context, args []string, env config.Env, deps Deps) int {
@@ -255,19 +326,116 @@ func setup(ctx context.Context, args []string, env config.Env, deps Deps) int {
 			"setup: a harness is required without a terminal; use login for credential-only input",
 		)
 	}
-	printIntro(p.ui)
+	var (
+		prof   idp.Profile
+		signIn *harness.IdP
+	)
+	if o.idp {
+		// Reading the profile writes nothing, so a missing or broken one fails before any prompt.
+		if env, prof, signIn, err = loadSignIn(env, deps, o.profile, o.project); err != nil {
+			return fail(deps, err.Error())
+		}
+		p.profile, p.project = o.profile, o.project
+	}
+	printIntro(p.ui, signIn != nil)
+	credential := "not saved by this run; no key was checked"
+	if signIn != nil {
+		credential = "sign-in profile " + signIn.Profile + "; no key file is read or written"
+	}
 	s := &setupSession{
-		ctx:        ctx,
-		env:        env,
-		deps:       deps,
-		opts:       o,
-		p:          p,
-		run:        &setupRun{env: env, p: p, credential: "not saved by this run; no key was checked"},
+		ctx:  ctx,
+		env:  env,
+		deps: deps,
+		opts: o,
+		p:    p,
+		run: &setupRun{
+			env: env, p: p, credential: credential,
+			profile: o.profile, project: o.project,
+		},
 		gw:         deps.gateway(env.BaseURL),
 		modelDraft: map[string]toolDraft{},
 		probeCache: map[probeKey]probeResult{},
+		signIn:     signIn,
+		profile:    prof,
+	}
+	if signIn != nil {
+		s.gw.Project = signIn.ProjectID
 	}
 	return s.execute()
+}
+
+// signInToken returns the profile's access token from the cache, or from its provider without a prompt when the cached
+// one is near expiry or missing. It runs before approval, so it writes nothing, not even the token cache, and spends
+// no oidc-pkce refresh grant, which the provider may revoke once rotated: a near-expiry oidc-pkce token that still
+// satisfies idp.MinHelperTTL is used as it is, and an expired one needs login first. A token an exec or entra-az
+// provider returned waits in s.refreshed for publishSignIn.
+func (s *setupSession) signInToken() (string, error) {
+	if !s.p.ui.color {
+		s.p.ui.heading("Sign-in check")
+	}
+	project := s.signIn.ProjectID
+	if project == "" {
+		project = "none; the gateway uses your only project"
+	}
+	s.p.ui.line(2, "Using sign-in profile "+s.signIn.Profile+" ("+string(s.profile.Provider)+
+		"), project: "+project)
+	src, err := profileSource(s.env, s.deps, s.profile)
+	if err != nil {
+		return "", errors.New(tokenError(s.deps, s.signIn.Profile, s.profile, err))
+	}
+	key := idp.CacheKey(s.signIn.Profile, s.profile)
+	c := profileCache(s.env, s.deps, s.signIn.Profile, key)
+	c.MinRemaining = idp.MinHelperTTL
+	tok, refreshed, err := c.Peek(s.ctx, key, src)
+	if errors.Is(err, idp.ErrLoginRequired) && s.profile.Provider == idp.PKCE {
+		// Peek spends no refresh grant before approval, so an expired oidc-pkce sign-in needs one first.
+		return "", fmt.Errorf(
+			"profile %q: the cached sign-in token is missing or expired, and setup does not refresh "+
+				"a sign-in before you approve a change. Run: %s login --idp --profile %s first",
+			s.signIn.Profile, s.p.cmd, s.signIn.Profile,
+		)
+	}
+	if err != nil {
+		return "", errors.New(tokenError(s.deps, s.signIn.Profile, s.profile, err))
+	}
+	s.refreshed = refreshed
+	return tok, nil
+}
+
+// publishSignIn caches the token the sign-in check obtained, once the run may write. The tools refresh a token
+// themselves, so a failure costs only a refresh and is reported as a warning.
+func (s *setupSession) publishSignIn() {
+	if s.refreshed == nil {
+		return
+	}
+	key := idp.CacheKey(s.signIn.Profile, s.profile)
+	if err := profileCache(
+		s.env,
+		s.deps,
+		s.signIn.Profile,
+		key,
+	).Publish(s.ctx, key, s.refreshed); err != nil {
+		msg := "warning: caching the sign-in token failed: " + err.Error()
+		_, _ = fmt.Fprintln(s.deps.Stderr, scrub(msg))
+	}
+	s.refreshed = nil
+}
+
+// signInFailure ends a run whose sign-in or model listing failed, as sharedFailure does for a key.
+func (s *setupSession) signInFailure(stage string, err error) int {
+	if errors.Is(err, gateway.ErrUnauthorized) || errors.As(err, new(*gateway.HTTPError)) ||
+		errors.Is(err, gateway.ErrNoModels) {
+		_ = failSignInGateway(s.deps, s.signIn.ProjectID, s.profile.OrganizationID, err)
+	} else {
+		_ = failScrubbed(s.deps, err.Error())
+	}
+	for _, o := range s.run.targets {
+		if o.status == statusPending {
+			o.reason = "not attempted: " + stage + " failed"
+		}
+	}
+	s.run.finish()
+	return 1
 }
 
 func (s *setupSession) execute() int {
@@ -308,13 +476,24 @@ func (s *setupSession) execute() int {
 	} else {
 		s.p.ui.line(0, "Gateway: "+safe(s.env.BaseURL))
 	}
-	key, table, err := obtainKey(s.ctx, s.env, s.deps, s.p, s.opts)
-	if err != nil {
+	var (
+		key   string
+		table []models.Model
+		err   error
+	)
+	if s.signIn != nil {
+		if key, err = s.signInToken(); err != nil {
+			return s.signInFailure("the sign-in", err)
+		}
+	} else if key, table, err = obtainKey(s.ctx, s.env, s.deps, s.p, s.opts); err != nil {
 		return s.run.sharedFailure(s.deps, "reading the key", err)
 	}
 	s.key = key
 	if table == nil {
 		if table, err = fetchCatalogue(s.ctx, s.gw, s.key, s.p); err != nil {
+			if s.signIn != nil {
+				return s.signInFailure("the model access check", err)
+			}
 			return s.run.sharedFailure(s.deps, "the model access check", err)
 		}
 	}
@@ -339,6 +518,11 @@ func (s *setupSession) execute() int {
 
 func (s *setupSession) preflightTool(tool string) *setupTarget {
 	t := &setupTarget{out: &targetOutcome{tool: tool}}
+	if s.signIn != nil && !supportsSignIn(tool) {
+		t.preflightErr = errNoSignIn(s.p.cmd, tool)
+		t.badge = "! config error"
+		return t
+	}
 	err := moved(s.env, tool)
 	if err == nil && tool == "pi" && runtime.GOOS == "windows" {
 		_, err = pi.WindowsShell(
@@ -350,13 +534,16 @@ func (s *setupSession) preflightTool(tool string) *setupTarget {
 	if _, lookup := s.deps.Runner.LookPath(tool); err == nil && lookup != nil {
 		t.missing = true
 		err = fmt.Errorf(
-			"%s is required but not installed; install it, then run "+s.p.cmd+" setup %s",
+			"%s is required but not installed; install it, then run %s",
 			tool,
-			tool,
+			setupLine(s.p.cmd, tool, s.opts.profile, s.opts.project),
 		)
 	}
 	if err == nil {
-		t.snapshot, t.nativeErr, err = prepareSnapshot(s.env, tool)
+		t.snapshot, t.nativeErr, err = prepareSnapshot(s.env, tool, s.signIn)
+	}
+	if err == nil && s.signIn != nil && !t.snapshot.UsesIdP {
+		err = errNoSignIn(s.p.cmd, tool)
 	}
 	if err != nil {
 		t.preflightErr = err
@@ -372,11 +559,13 @@ func (s *setupSession) inspectCandidates() {
 		}
 		plan0, err := applySnapshot(
 			s.env,
+			s.p.cmd,
 			s.table,
 			t.out.tool,
 			false,
 			t.snapshot,
 			harness.ModelSelection{},
+			s.signIn,
 		)
 		if err != nil {
 			t.preflightErr = err
@@ -392,7 +581,7 @@ func (s *setupSession) inspectCandidates() {
 		t.existing = inspectConfiguredModel(t.out.tool, s.env, s.table, t.snapshot, plan0)
 		t.badge = toolBadge(t.out.tool, s.env, t.existing)
 		if t.existing.overridden() {
-			t.out.note = projectOverrideNote(s.env, s.p.cmd, t.existing)
+			t.out.note = projectOverrideNote(s.env, s.p.launchCmd(t.out.tool), t.existing)
 		}
 	}
 }
@@ -516,11 +705,13 @@ func (s *setupSession) runBeats() (approved []approvedWrite, exitCode int, done 
 				t.planSel = effectiveToolSelection(t.out.tool, s.table, t.out.selection, t.currentPref)
 				plan, err := applySnapshot(
 					s.env,
+					s.p.cmd,
 					s.table,
 					t.out.tool,
 					t.out.asDefault,
 					t.snapshot,
 					t.planSel,
+					s.signIn,
 				)
 				if err != nil {
 					t.out.status, t.out.reason = statusFailed, err.Error()
@@ -829,7 +1020,33 @@ func (s *setupSession) commitApproved(approved []approvedWrite) int {
 			}
 		}
 	}
+	if s.signIn != nil {
+		// The tools run the token command for each request, so there is no key to save. The sign-in check's token
+		// is cached under the rule that saves a key.
+		if s.credentialNeeded(approved) {
+			s.publishSignIn()
+		}
+		return s.run.finish()
+	}
 	return s.saveKeyLast(approved)
+}
+
+// credentialNeeded reports whether the run may save its credential: an approved tool was configured or wrote a
+// file, or nothing needed a change, every selected tool is up to date and the run was approved with --yes or at a
+// terminal.
+func (s *setupSession) credentialNeeded(approved []approvedWrite) bool {
+	if len(approved) > 0 {
+		return slices.ContainsFunc(approved, func(item approvedWrite) bool {
+			return item.target.out.status == statusConfigured || len(item.target.out.written) > 0
+		})
+	}
+	unchanged := 0
+	for _, o := range s.run.targets {
+		if o.status == statusUnchanged {
+			unchanged++
+		}
+	}
+	return (s.opts.yes || s.deps.Prompter != nil) && unchanged > 0 && unchanged == len(s.run.targets)
 }
 
 // saveKeyLast saves the run's key after the tool files, so a run that configures nothing leaves the key file as it
@@ -839,18 +1056,12 @@ func (s *setupSession) commitApproved(approved []approvedWrite) int {
 func (s *setupSession) saveKeyLast(approved []approvedWrite) int {
 	data, mode, err := fsutil.ReadRegular(creds.Path(s.env.UserHome, s.env.BaseURL))
 	usable := err == nil && creds.Parse(data) == s.key
-	needed := slices.ContainsFunc(approved, func(item approvedWrite) bool {
-		return item.target.out.status == statusConfigured || len(item.target.out.written) > 0
-	})
+	needed := s.credentialNeeded(approved)
 	unchanged := 0
 	for _, o := range s.run.targets {
 		if o.status == statusUnchanged {
 			unchanged++
 		}
-	}
-	if len(approved) == 0 {
-		needed = (s.opts.yes || s.deps.Prompter != nil) && unchanged > 0 &&
-			unchanged == len(s.run.targets)
 	}
 	var saveErr error
 	switch {
@@ -1216,15 +1427,26 @@ func gatewayCategory(err error) string {
 	return "the request failed"
 }
 
-// setupIntro is what every setup run prints first, before any check or prompt.
+// setupIntro is what a static-key setup run prints first, before any check or prompt.
 const setupIntro = "Aiven AI Gateway setup\n" +
 	"Connects your coding tools to Aiven AI Gateway. Checks your key, adds an Aiven\n" +
 	"profile to each tool, then saves the key. No tool settings change until you apply.\n" +
 	"Source: https://github.com/Aiven-Open/ai-gateway-cli\n"
 
-// printIntro prints setupIntro, its first line bold on a styled terminal, then a blank line.
-func printIntro(u ui) {
-	lines := strings.Split(strings.TrimSuffix(setupIntro, "\n"), "\n")
+// setupIntroIdP is what a federated sign-in setup run prints first: no static key is checked or saved.
+const setupIntroIdP = "Aiven AI Gateway setup\n" +
+	"Connects your coding tools to Aiven AI Gateway using your corporate sign-in.\n" +
+	"Checks model access and adds an Aiven profile to each tool; no API key is saved.\n" +
+	"No tool settings change until you apply.\n" +
+	"Source: https://github.com/Aiven-Open/ai-gateway-cli\n"
+
+// printIntro prints the setup intro banner, its first line bold on a styled terminal, then a blank line.
+func printIntro(u ui, idpMode bool) {
+	text := setupIntro
+	if idpMode {
+		text = setupIntroIdP
+	}
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	u.printf("%s\n", u.th.bold(lines[0]))
 	for _, l := range lines[1:] {
 		u.line(0, l)

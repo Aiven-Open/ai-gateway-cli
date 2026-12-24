@@ -99,12 +99,24 @@ func Setup(in harness.Input) (harness.Plan, error) {
 	if err != nil {
 		return harness.Plan{}, err
 	}
+	ref := authReference(command, args)
 	return harness.Plan{
 		Files: []harness.File{
-			{Path: path, Data: merged, Backup: true},
-			{Path: profilePath, Data: profileData, Backup: true},
+			{Path: path, Data: merged, Backup: true, Reference: ref},
+			{Path: profilePath, Data: profileData, Backup: true, Reference: ref},
 		},
 	}, nil
+}
+
+// authTable is the provider's auth table as a setup preview names it.
+const authTable = "model_providers.aiven.auth"
+
+// authReference is the File.Reference of the files holding the provider's auth table: the command and arguments the
+// launcher writes there say how Codex gets a key, not the key, so a preview shows them.
+func authReference(command string, args []string) func(field, value string) bool {
+	return func(field, value string) bool {
+		return field == authTable && (value == command || slices.Contains(args, value))
+	}
 }
 
 func readConfig(path string) ([]byte, map[string]any, error) {

@@ -47,11 +47,15 @@ const (
 // so toggling direct invocation in Beat 3 selects a subset without ever failing with a mismatched write set. When the
 // native default cannot be prepared, the baseline covers the dedicated files only and nativeErr says why, so the
 // default prompt can withhold that choice.
-func prepareSnapshot(env config.Env, tool string) (plan harness.Plan, nativeErr, err error) {
-	template, err := setupTools[tool].prepare(env, nil, true, harness.ModelSelection{})
+func prepareSnapshot(
+	env config.Env,
+	tool string,
+	signIn *harness.IdP,
+) (plan harness.Plan, nativeErr, err error) {
+	template, err := setupTools[tool].prepare(env, nil, true, harness.ModelSelection{}, signIn)
 	if err != nil {
 		nativeErr = err
-		template, err = setupTools[tool].prepare(env, nil, false, harness.ModelSelection{})
+		template, err = setupTools[tool].prepare(env, nil, false, harness.ModelSelection{}, signIn)
 	}
 	if err != nil {
 		return harness.Plan{}, nil, err
@@ -90,15 +94,20 @@ func prepareSnapshot(env config.Env, tool string) (plan harness.Plan, nativeErr,
 // read-only snapshot. Because snapshot covers asDefault=true, every planned file is guaranteed to have a baseline.
 func applySnapshot(
 	env config.Env,
+	cmd string,
 	table []models.Model,
 	tool string,
 	asDefault bool,
 	snapshot harness.Plan,
 	sel harness.ModelSelection,
+	signIn *harness.IdP,
 ) (harness.Plan, error) {
-	plan, err := setupTools[tool].prepare(env, table, asDefault, sel)
+	plan, err := setupTools[tool].prepare(env, table, asDefault, sel, signIn)
 	if err != nil {
 		return harness.Plan{}, err
+	}
+	if signIn != nil && !plan.UsesIdP {
+		return harness.Plan{}, errNoSignIn(cmd, tool)
 	}
 	byPath := make(map[string]harness.File, len(snapshot.Files))
 	for _, f := range snapshot.Files {

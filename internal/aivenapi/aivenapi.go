@@ -16,7 +16,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -536,13 +535,6 @@ func authorizationHeader(token string) (header, secret string) {
 	}
 }
 
-// credentialText matches what may be a credential in an API message: a bearer or aivenv1 token, a value shaped like a
-// known credential, or the value of a field named like one. The name and the scheme word stay.
-var credentialText = regexp.MustCompile(
-	`(?i)(\b(?:bearer|aivenv1)\s+)\S+|` + redact.Token + `|(["']?` + redact.Name +
-		`["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|(?:bearer\s+)?[^\s,;}]+)`,
-)
-
 // errorMessage extracts a message and error code from an Aiven API JSON error envelope, then
 // strips control characters and redacts credentials.
 func errorMessage(data []byte, known []string) (msg, code string) {
@@ -652,11 +644,7 @@ func sanitizeText(msg string, known []string) string {
 			msg = strings.ReplaceAll(msg, k, "[redacted]")
 		}
 	}
-	msg = redact.JWS(msg, func(string) string { return "[redacted]" })
-	msg = credentialText.ReplaceAllStringFunc(msg, func(m string) string {
-		sub := credentialText.FindStringSubmatch(m)
-		return sub[1] + sub[2] + "[redacted]"
-	})
+	msg = redact.MaskCredentialText(msg, "[redacted]")
 	if runes := []rune(msg); len(runes) > maxMessage {
 		msg = string(runes[:maxMessage]) + "…"
 	}

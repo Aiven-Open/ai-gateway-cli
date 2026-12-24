@@ -747,11 +747,11 @@ func preparePlanForTest(
 	tool string,
 	asDefault bool,
 ) (harness.Plan, error) {
-	snap, _, err := prepareSnapshot(env, tool)
+	snap, _, err := prepareSnapshot(env, tool, nil)
 	if err != nil {
 		return harness.Plan{}, err
 	}
-	return applySnapshot(env, table, tool, asDefault, snap, harness.ModelSelection{})
+	return applySnapshot(env, longName, table, tool, asDefault, snap, harness.ModelSelection{}, nil)
 }
 
 func configureToolForTest(

@@ -5,6 +5,7 @@ package cli
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
@@ -38,6 +39,19 @@ type presenter struct {
 	inline selector
 	// cmd is the launcher as the user ran it, for the commands setup tells them to run.
 	cmd string
+	// profile and project, with --idp, are the sign-in profile and the --project override, so
+	// picker notes and summaries format the same launch command.
+	profile, project string
+}
+
+// launchCmd is the command that starts tool under this presenter's credential mode. With a
+// sign-in profile it is launch with the profile (and any --project override), since the short
+// form reads the key file, and its flags go before the harness.
+func (p presenter) launchCmd(tool string) string {
+	if p.profile == "" {
+		return p.cmd + " " + tool
+	}
+	return p.cmd + " launch" + signInFlags(p.profile, p.project) + " " + tool
 }
 
 func newPresenter(env config.Env, deps Deps, plain bool) presenter {
@@ -100,13 +114,25 @@ type setupRun struct {
 	env        config.Env
 	p          presenter
 	credential string
-	table      []models.Model
-	targets    []*targetOutcome
-	cancelled  bool
-	checks     []protocolCheck
+	// profile and project, with --idp, are the sign-in profile and the --project given, which every command the
+	// summary prints repeats.
+	profile, project string
+	table            []models.Model
+	targets          []*targetOutcome
+	cancelled        bool
+	checks           []protocolCheck
 }
 
 // sharedFailure ends a run whose credential stage failed: no target was configured, whatever passed preflight.
+// launchLine is the command that starts tool as this run set it up.
+func (r *setupRun) launchLine(tool string) string {
+	p := r.p
+	if p.profile == "" {
+		p.profile, p.project = r.profile, r.project
+	}
+	return p.launchCmd(tool)
+}
+
 func (r *setupRun) sharedFailure(deps Deps, stage string, err error) int {
 	_ = failGateway(deps, err)
 	for _, o := range r.targets {
@@ -165,7 +191,8 @@ func (r *setupRun) finish() int {
 		labelWidth = max(labelWidth, cells(toolLabel(o.tool)))
 	}
 	u.line(2, pad("Credential", labelWidth)+"  "+r.credential)
-	if len(r.checks) > 0 {
+	hasFailedCheck := slices.ContainsFunc(r.checks, func(c protocolCheck) bool { return c.err != nil })
+	if hasFailedCheck {
 		u.heading("Basic protocol checks")
 		u.line(2, "These do not show that the tool's own requests are accepted.")
 		for _, check := range r.checks {
@@ -241,6 +268,8 @@ func (r *setupRun) finish() int {
 				}
 			}
 			ready = append(ready, o)
+		} else if r.profile != "" && !supportsSignIn(o.tool) {
+			// errNoSignIn already names the key-mode setup command; do not print a refused --idp retry.
 		} else if o.status == statusDeclined {
 			later = append(later, o)
 		} else {
@@ -251,28 +280,20 @@ func (r *setupRun) finish() int {
 		u.heading("Start a session")
 		for _, o := range ready {
 			if o.tool == "opencode" && !opencodeUsesAivenDefault(o.nativeModel, o.resolvedModel) {
-				u.command(2, r.p.cmd+" opencode run <message>")
+				oc := r.launchLine("opencode")
+				u.command(2, oc+" run <message>")
 				if o.resolvedModel != "" && safe(o.resolvedModel) == o.resolvedModel {
-					u.note(
-						4,
-						"Saved model (run, or interactive "+r.p.cmd+" opencode mini on v2): "+o.resolvedModel,
-					)
+					u.note(4, "Saved model (run, or interactive "+oc+" mini on v2): "+o.resolvedModel)
 				}
 				ocFile := cmp.Or(o.nativeFile, "opencode.json")
 				if o.nativeModel != "" && safe(o.nativeModel) == o.nativeModel {
-					u.note(
-						4,
-						"Interactive "+r.p.cmd+" opencode uses global "+ocFile+" ("+shownModel(o.nativeModel)+")",
-					)
+					u.note(4, "Interactive "+oc+" uses global "+ocFile+" ("+shownModel(o.nativeModel)+")")
 				} else {
-					u.note(
-						4,
-						"Interactive "+r.p.cmd+" opencode uses native global "+ocFile+" model selection",
-					)
+					u.note(4, "Interactive "+oc+" uses native global "+ocFile+" model selection")
 				}
 				continue
 			}
-			u.command(2, r.p.cmd+" "+o.tool)
+			u.command(2, r.launchLine(o.tool))
 			// The model goes on a line of its own: a copied command line must not pass it to the tool.
 			if o.resolvedModel != "" && safe(o.resolvedModel) == o.resolvedModel {
 				u.note(4, "Default model: "+o.resolvedModel)
@@ -322,7 +343,7 @@ func (r *setupRun) finish() int {
 	if len(later) > 0 {
 		u.heading("Configure later")
 		for _, o := range later {
-			u.command(2, r.p.cmd+" setup "+o.tool)
+			u.command(2, setupLine(r.p.cmd, o.tool, r.profile, r.project))
 		}
 	}
 	if len(attention) > 0 {
@@ -331,7 +352,7 @@ func (r *setupRun) finish() int {
 			if o.status == statusPartial {
 				u.line(2, "Review the written files and recovery copies for "+toolLabel(o.tool)+", then run:")
 			}
-			u.command(2, r.p.cmd+" setup "+o.tool)
+			u.command(2, setupLine(r.p.cmd, o.tool, r.profile, r.project))
 		}
 	}
 	return code

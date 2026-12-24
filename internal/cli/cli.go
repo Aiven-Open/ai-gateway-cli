@@ -20,8 +20,8 @@ func Run(ctx context.Context, args []string, env config.Env, deps Deps) int {
 	if handled, code := Informational(args, env.Environ, deps); handled {
 		return code
 	}
-	// A harness name is short for launch.
-	if slices.Contains(toolNames, args[0]) {
+	// A harness name or leading --profile/--project is short for launch.
+	if slices.Contains(toolNames, args[0]) || isLaunchShorthand(args[0]) {
 		return launchCommand(ctx, args, env, deps)
 	}
 	switch args[0] {
@@ -29,7 +29,7 @@ func Run(ctx context.Context, args []string, env config.Env, deps Deps) int {
 		_, _ = fmt.Fprint(deps.Stdout, formatVersion(deps.Build))
 		return 0
 	case "login":
-		return login(ctx, env, deps)
+		return login(ctx, args[1:], env, deps)
 	case "setup":
 		return setup(ctx, args[1:], env, deps)
 	case "launch":
@@ -37,7 +37,11 @@ func Run(ctx context.Context, args []string, env config.Env, deps Deps) int {
 	case "models":
 		return listModels(ctx, env, deps)
 	case "logout":
-		return logout(env, deps)
+		return logout(ctx, args[1:], env, deps)
+	case "token":
+		return printToken(ctx, args[1:], env, deps)
+	case "doctor":
+		return doctor(ctx, args[1:], env, deps)
 	case providerCredentialsCommand:
 		return providerCredentials(ctx, args[1:], env, deps)
 	default:
@@ -68,10 +72,19 @@ func Informational(args, environ []string, deps Deps) (bool, int) {
 	if cmd == "--version" || cmd == "version" || slices.Contains(toolNames, cmd) {
 		return false, 0
 	}
+	if isLaunchShorthand(cmd) {
+		return checkCommandArgs("launch", args, environ, deps)
+	}
 	if !slices.Contains(commandNames, cmd) {
 		return true, fail(deps, "unknown command. Run: "+deps.command()+" --help")
 	}
 	return checkCommandArgs(cmd, args[1:], environ, deps)
+}
+
+// isLaunchShorthand reports whether arg starts a profile-scoped launch invocation without `launch`.
+func isLaunchShorthand(arg string) bool {
+	head, _, _ := strings.Cut(arg, "=")
+	return head == "--profile" || head == "--project"
 }
 
 // rejectedForm refuses a key on the command line and the removed connect command.
@@ -121,6 +134,18 @@ func checkCommandArgs(cmd string, rest, environ []string, deps Deps) (bool, int)
 		} else if o.tool == "" && deps.Prompter == nil {
 			return true, fail(deps, "launch: a harness is required without a terminal")
 		}
+	case "login":
+		if _, err := parseLogin(rest, deps.command()); err != nil {
+			return true, fail(deps, err.Error())
+		}
+	case "logout", "doctor":
+		if _, err := parseProfileArgs(cmd, deps.command(), rest, false); err != nil {
+			return true, fail(deps, err.Error())
+		}
+	case "token":
+		if _, err := parseTokenArgs(deps.command(), rest); err != nil {
+			return true, failScrubbed(deps, err.Error())
+		}
 	case providerCredentialsCommand:
 		o, err := parseProviderCredentials(rest, deps.command())
 		if err == nil {
@@ -129,7 +154,7 @@ func checkCommandArgs(cmd string, rest, environ []string, deps Deps) (bool, int)
 		if err != nil {
 			return true, fail(deps, err.Error())
 		}
-	case "login", "logout", "models":
+	case "models":
 		if len(rest) != 0 {
 			return true, fail(deps, cmd+": unexpected argument. Run: "+deps.command()+" --help")
 		}
@@ -191,11 +216,35 @@ var helpCommands = []helpCommand{
 		"Check that a key can list models, then save it. Sends no test request and",
 		"configures no tool.",
 	}},
-	{"logout", "", []string{
+	{
+		"login",
+		"--idp --profile <name> [--issuer <url> --client-id <id> --scope <scope>...]",
+		[]string{
+			"[--organization <id>] [--project <uuid>] [--provider oidc-pkce|entra-az|exec]",
+			"[--redirect-host 127.0.0.1|localhost]",
+			"Sign in with your company's identity provider, check the token can list",
+			"models, then save the profile and its tokens. Signing in again needs only",
+			"--idp --profile <name>. Without a browser (as over SSH), use entra-az or exec.",
+		},
+	},
+	{"logout", "[--profile <name>]", []string{
 		"Remove the key saved for the configured gateway; other gateways' keys stay.",
 		"Does not revoke a server key or unset inherited environment variables.",
+		"--profile removes only that sign-in profile and its cached tokens.",
 	}},
 	{"models", "", []string{"List your models by publisher, with exact ids for harness flags."}},
+	{"token", "--profile <name> [--gateway <url>] [--refresh [--refused-digest <sha256>]]", []string{
+		"Print the profile's access token on stdout, refreshing it when it has 5",
+		"minutes or less left. Tools run this; it prints nothing else on stdout.",
+		"--gateway refuses a profile signed in to another gateway. --refresh",
+		"replaces a token the gateway refused; --refused-digest coalesces retries",
+		"for that token. A token with 4 minutes or less left is refused, since",
+		"tools reuse one for 4 minutes.",
+	}},
+	{"doctor", "[--profile <name>]", []string{
+		"Check files, the token's claims and expiry, and model access, without",
+		"printing the token.",
+	}},
 	{
 		"provider-credentials",
 		"list|set|pause|resume|delete|test --org <id> [--token-stdin] [args]",

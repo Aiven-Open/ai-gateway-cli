@@ -728,7 +728,7 @@ func TestSetupPlainCodexDefault(t *testing.T) {
 		{"manual gemini", "codex", keyMixedFrontier, "", "3", "2", "gemini-4-neon", "", false},
 		{"manual open-weight", "codex", keyMixedFrontier, "", "4", "2", "deepseek-v4.1-flash-1017", "", false},
 		{"existing granted", "codex", keyMixedFrontier, "claude-sonnet-5-5", "", "1", "claude-sonnet-5-5", "1) Keep current (claude-sonnet-5-5)", false},
-		{"existing ungranted", "codex", keyMixedFrontier, "gpt-retired", "", "1", "", "1) Keep unchanged (refuse setup)", true},
+		{"existing ungranted", "codex", keyMixedFrontier, "gpt-retired", "", "1", "", "1) Leave unchanged (cancel setup)", true},
 		{"opencode enter", "opencode", keyMixedFrontier, "", "", "1", "", "aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): claude-sonnet-5-5\n", false},
 		{"opencode openai", "opencode", keyMixedFrontier, "", "2", "1", "", "aiven-ai-gateway opencode run <message>\n    Saved model (run, or interactive aiven-ai-gateway opencode mini on v2): gpt-6.2-sol\n", false},
 	} {

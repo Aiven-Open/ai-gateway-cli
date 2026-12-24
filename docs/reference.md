@@ -331,9 +331,9 @@ with each run of characters other than `a`-`z`, `0`-`9`, `.` and `-`
 replaced by `-`, then the first 12 hex digits of the URL's SHA-256:
 `https://gw.example:8443` gets `https-gw.example-8443-` and its hash.
 
-`logout` removes the configured gateway's key file, leaving other gateways'
-key files and harness configuration. It does not revoke the server key or
-unset inherited environment variables.
+`logout` removes the configured gateway's key file and lists any saved
+sign-in profiles. Other gateways' key files, harness configuration, server
+keys and inherited environment variables stay in place.
 
 Each configured tool reads the key file of the gateway it was set up for, so
 a later login to another gateway changes no configured tool's key. Claude
@@ -370,6 +370,72 @@ The launcher supports the documented default config locations. It refuses
 than configuring files or a provider the tool would not use. Configure
 redirected installations manually. OMP additionally refuses `OMP_PROFILE`,
 `PI_PROFILE` and `PI_CONFIG_DIR`.
+
+## Sign-in Profiles and the Token Command
+
+`login --idp --profile <name>` signs in with the company identity provider
+(`oidc-pkce` in a browser, `entra-az` through Azure CLI, or a local `exec`
+token helper), checks that the token lists models, then saves the profile in
+`~/.config/aiven/ai-gateway-auth.json` and its tokens in
+`~/.cache/aiven/ai-gateway-tokens`, both mode `0600`. `doctor --profile
+<name>` checks the files, the token's claims and expiry, and model access
+without printing the token. `logout --profile <name>` removes the profile
+and its cached tokens and leaves tool configuration in place.
+The browser opener, Azure CLI and local token helpers inherit the environment
+with `AIVEN_TOKEN` and `AIVEN_AI_GATEWAY_KEY` removed.
+
+`avn-aig token --profile <name> --gateway <origin>` prints the access token
+and a newline on stdout on success and prints nothing on stdout on failure.
+The token is served from the cache while it has more than 5 minutes left and
+refreshed otherwise. `--gateway` names the gateway the caller expects: the
+command prints nothing when the profile now signs in to another gateway, for
+example after `logout --profile` and a new login under the same name. A
+token with 4 minutes or less left is refused rather than printed, since
+tools reuse a token for 4 minutes; raise the access token lifetime at the
+identity provider if this happens. `--refresh` replaces a cached token that
+the gateway refused, even when it has not expired; passing
+`--refused-digest` with the refused token's SHA-256 hex digest lets
+concurrent or delayed retries share a single upstream refresh.
+
+### Headless and SSH Sign-in
+
+On an SSH or headless host without a browser:
+
+- **Microsoft Entra ID:** use `--provider entra-az` so the launcher calls
+  Azure CLI (`az`).
+- **Browser PKCE over SSH:** `oidc-pkce` prints the authorization URL
+  without launching a browser. Forward the loopback port shown in its
+  `redirect_uri` with `ssh -L <port>:127.0.0.1:<port>` and open the URL in a
+  local browser.
+- **Other identity providers (`exec` profile):** add an `exec` profile by
+  hand to `~/.config/aiven/ai-gateway-auth.json` at mode `0600` (`chmod 600
+  ~/.config/aiven/ai-gateway-auth.json`). The file rejects unknown fields,
+  requires `version: 1`, `mode: "oidc"`, an HTTPS `base_url` origin,
+  `provider: "exec"`, and an absolute `exec.command` path (`args`,
+  `project_id`, and `organization_id` are optional):
+
+```json
+{
+  "version": 1,
+  "profiles": {
+    "work": {
+      "base_url": "https://ai.aiven.io",
+      "mode": "oidc",
+      "provider": "exec",
+      "exec": {
+        "command": "/usr/local/bin/my-token-helper",
+        "args": ["--audience", "aiven-ai-gateway"]
+      }
+    }
+  }
+}
+```
+
+The helper runs with no stdin (8 s timeout) and must print either a raw
+compact JWT containing an `exp` claim or a JSON object
+`{"access_token": "<jwt>", "expires_in": 3600}` on stdout. Validate the
+profile and cache its initial token with `avn-aig login --idp --profile
+work`.
 
 ## Diff Previews, Redaction and File Replacement
 

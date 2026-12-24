@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
+	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
@@ -42,7 +43,6 @@ var (
 	credWord     = regexp.MustCompile(`(?i)` + redact.Word)
 	comment      = regexp.MustCompile(`(?im)((?:^|\s)(?://|#|/\*|\*)[ \t]?)(.*` + redact.Word + `.*)$`)
 	userinfo     = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)([^/\s"'@]+)@`)
-	keyShaped    = regexp.MustCompile(redact.Token)
 )
 
 // launcherForms match what aiven-ai-gateway writes into credential fields for any gateway; each names where the key
@@ -81,8 +81,11 @@ func launcherValue(v string) bool {
 func shown(f harness.File, base []byte, table []models.Model) (string, string) {
 	old, data := string(base), string(f.Data)
 	r := newRedactor(f.Reference, old, data)
+	r.toml = filepath.Ext(f.Path) == ".toml"
 	collapse := collapseModels
 	if ext := filepath.Ext(f.Path); ext == ".yml" || ext == ".yaml" {
+		// Both sides are recorded before either is rendered; a side that does not parse renders as unavailable.
+		_, _ = r.yamlRecord(old), r.yamlRecord(data)
 		old, data, collapse = r.yaml(old), r.yaml(data), collapseYAMLModels
 	}
 	if f.Models {
@@ -263,6 +266,8 @@ type redactor struct {
 	// taken holds the numbers of placeholders the texts already contain, which new ones skip.
 	taken map[int]bool
 	last  *int
+	// toml marks a TOML file, whose [table] headers name the field every key-value below them sits in.
+	toml bool
 }
 
 // newRedactor returns a redactor for texts, the sides of one diff.
@@ -297,11 +302,27 @@ func (r redactor) mask(v string) string {
 }
 
 // hide masks v unless an earlier pass already replaced it with a placeholder.
-func (r redactor) hide(v string) string {
-	if rest, ok := strings.CutPrefix(v, r.marker); ok && placeholder.FindString(rest) == rest {
-		return v
+func (r redactor) hide(v string) string { return r.hideAs(v, v) }
+
+// hideAs is hide for raw, the text of a quoted value, numbered by value, what it decodes to. The same value in another
+// spelling, such as a JSON string with an escaped character, then gets the same placeholder, and the selector check,
+// which compares decoded values, sees that it was hidden.
+func (r redactor) hideAs(raw, value string) string {
+	if rest, ok := strings.CutPrefix(raw, r.marker); ok && placeholder.FindString(rest) == rest {
+		return raw
 	}
-	return r.mask(v)
+	return r.mask(value)
+}
+
+// unquoted is the value of body, a string's text between delim quotes: escapes decoded in a double-quoted string, as
+// JSON and TOML basic strings write them, and the text itself otherwise or when it does not decode.
+func unquoted(delim, body string) string {
+	if delim == `"` {
+		if u, err := strconv.Unquote(`"` + body + `"`); err == nil {
+			return u
+		}
+	}
+	return body
 }
 
 // redact hides what may be a credential: string and number values of fields named like one (TOML multi-line strings
@@ -310,6 +331,9 @@ func (r redactor) hide(v string) string {
 // empty ones, the values aiven-ai-gateway writes, and those the file's own syntax makes a reference, such as
 // OpenCode's {env:NAME} in opencode.json. The same text in another tool's file is a literal value.
 func (r redactor) redact(text string) string {
+	if r.toml {
+		text = r.tables(text)
+	}
 	for _, multiField := range multiFields {
 		text = multiField.ReplaceAllStringFunc(text, func(m string) string {
 			sub := multiField.FindStringSubmatch(m)
@@ -322,7 +346,7 @@ func (r redactor) redact(text string) string {
 		if whole && r.keeps(sub[1], sub[2]) || !whole && r.listKeeps(sub[1], sub[2]) {
 			return m
 		}
-		return sub[1] + quote + r.hide(v) + quote
+		return sub[1] + quote + r.hideAs(v, unquoted(quote, v)) + quote
 	})
 	text = r.lists(text)
 	text = replaceWhole(numberField, text, func(m string, whole bool) string {
@@ -349,8 +373,28 @@ func (r redactor) redact(text string) string {
 		sub := userinfo.FindStringSubmatch(m)
 		return sub[1] + r.hide(sub[2]) + "@"
 	})
-	text = keyShaped.ReplaceAllStringFunc(text, r.hide)
-	return strings.ReplaceAll(text, r.marker, "")
+	text = redact.MaskTokens(text, r.hide)
+	text = strings.ReplaceAll(text, r.marker, "")
+	return r.normalizeAndMaskLines(text)
+}
+
+// normalizeAndMaskLines strips CSI, control and bidi characters from each display line (preserving
+// line boundaries and tabs) before running a final JWS and token-shape pass, so a credential split
+// by control or bidi characters cannot be reconstructed when the terminal renderer displays the diff.
+func (r redactor) normalizeAndMaskLines(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	for line := range strings.Lines(text) {
+		body, hasNL := strings.CutSuffix(line, "\n")
+		body = redact.DisplayLine(body)
+		body = redact.MaskTokens(body, r.hide)
+		body = strings.ReplaceAll(body, r.marker, "")
+		b.WriteString(body)
+		if hasNL {
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
 }
 
 // lists hides the values and comments inside an array or object that a credential field holds, such as a TOML list
@@ -370,69 +414,164 @@ func (r redactor) lists(text string) string {
 			text = text[start+1:]
 			continue
 		}
-		depth, i := 0, start
-		for i < len(text) {
-			c := text[i]
-			switch {
-			case c == '[' || c == '{':
-				depth++
-			case c == ']' || c == '}':
-				depth--
-			case c == '#' || strings.HasPrefix(text[i:], "//"):
-				open := 1
-				if c == '/' {
-					open = 2
-				}
-				end := strings.IndexByte(text[i:], '\n')
-				if end < 0 {
-					end = len(text) - i
-				}
-				b.WriteString(text[i:i+open] + r.blank(text[i+open:i+end]))
-				i += end
-				continue
-			case strings.HasPrefix(text[i:], "/*"):
-				end := strings.Index(text[i+2:], "*/")
-				if end < 0 {
-					b.WriteString("/*" + r.blank(text[i+2:]))
-					i = len(text)
-					continue
-				}
-				b.WriteString("/*" + r.blank(text[i+2:i+2+end]) + "*/")
-				i += end + 4
-				continue
-			case c == '"' || c == '\'':
-				i = r.listString(&b, text, i, field)
-				continue
-			case bare(c):
-				end := i + 1
-				for end < len(text) && (bare(text[end]) || text[end] == ':') {
-					end++
-				}
-				tok, rest := text[i:end], strings.TrimLeft(text[end:], " \t")
-				// A number can be a key, such as a PIN; other bare words are field names, booleans and the like.
-				number := digit(tok[0]) ||
-					len(tok) > 1 && strings.IndexByte("+-.", tok[0]) >= 0 && digit(tok[1])
-				if number && (rest == "" || rest[0] != '=' && rest[0] != ':') {
-					b.WriteString(r.hide(tok))
-				} else {
-					b.WriteString(text[i:end])
-				}
-				i = end
-				continue
-			}
-			b.WriteByte(c)
-			i++
-			if depth == 0 {
-				break
-			}
-		}
-		text = text[i:]
+		text = text[start+r.container(&b, text[start:], 0, field, false):]
 	}
 }
 
-// listString copies the string at text[i] inside a credential container to b, hidden unless it is a field name or
-// keeps allows it, and returns where the string ends.
-func (r redactor) listString(b *strings.Builder, text string, i int, field string) int {
+// tableHeader is a TOML [table] or [[array]] header line, ending in LF or CRLF; its name is the first group.
+var (
+	tableHeader = regexp.MustCompile(
+		`(?m)^[ \t]*\[\[?[ \t]*` +
+			`((?:[^\[\]"'\r\n]|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*')+?)` +
+			`[ \t]*\]\]?[ \t]*(?:#[^\r\n]*)?\r?$`,
+	)
+	tomlQuotedSegment = regexp.MustCompile(`"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'`)
+)
+
+func decodeTOMLTableName(raw string) string {
+	unquoted := tomlQuotedSegment.ReplaceAllStringFunc(raw, func(seg string) string {
+		if strings.HasPrefix(seg, "'") {
+			return seg[1 : len(seg)-1]
+		}
+		if decoded, err := strconv.Unquote(seg); err == nil {
+			return decoded
+		}
+		return seg[1 : len(seg)-1]
+	})
+	return strings.ToLower(strings.Map(func(c rune) rune {
+		if c == ' ' || c == '\t' {
+			return -1
+		}
+		return c
+	}, unquoted))
+}
+
+// credentialTable matches a table name that marks its key-values as credential fields, as http_headers does.
+var credentialTable = regexp.MustCompile(`(?i)` + redact.Name)
+
+// tables hides the values below a TOML table header named like a credential, such as Codex's
+// [model_providers.aiven.http_headers], as lists does for an inline table: a key-value there is a member of that
+// field, so the project selector is kept only as a direct member named X-Aiven-Project, and only where the file's
+// Reference accepts it. Below other headers the text is left to the later passes.
+func (r redactor) tables(text string) string {
+	var b strings.Builder
+	for {
+		loc := tableHeader.FindStringSubmatchIndex(text)
+		if loc == nil {
+			return b.String() + text
+		}
+		name := decodeTOMLTableName(text[loc[2]:loc[3]])
+		b.WriteString(text[:loc[1]])
+		text = text[loc[1]:]
+		if credentialTable.MatchString(name) {
+			text = text[r.container(&b, text, 1, name, true):]
+		}
+	}
+}
+
+// container copies to b the credential container field holds, which text starts with, hiding its values and comments,
+// and returns how much of text it read. depth is how deeply the start is nested: 0 for an inline array or object,
+// which ends where it closes, or 1 for the body of a TOML table, which with table set ends before the next header.
+func (r redactor) container(
+	b *strings.Builder,
+	text string,
+	depth int,
+	field string,
+	table bool,
+) int {
+	// key is the name of the value about to be read, so the project selector stays visible inside a header map.
+	i, key := 0, ""
+	for i < len(text) {
+		c := text[i]
+		if table && depth == 1 && (i == 0 || text[i-1] == '\n') && headerAt(text[i:]) {
+			return i
+		}
+		switch {
+		case c == '[' || c == '{':
+			depth, key = depth+1, ""
+		case c == ']' || c == '}':
+			depth, key = depth-1, ""
+		case c == '#' || strings.HasPrefix(text[i:], "//"):
+			open := 1
+			if c == '/' {
+				open = 2
+			}
+			end := strings.IndexByte(text[i:], '\n')
+			if end < 0 {
+				end = len(text) - i
+			}
+			b.WriteString(text[i:i+open] + r.blank(text[i+open:i+end]))
+			i += end
+			continue
+		case strings.HasPrefix(text[i:], "/*"):
+			end := strings.Index(text[i+2:], "*/")
+			if end < 0 {
+				b.WriteString("/*" + r.blank(text[i+2:]))
+				i = len(text)
+				continue
+			}
+			b.WriteString("/*" + r.blank(text[i+2:i+2+end]) + "*/")
+			i += end + 4
+			continue
+		case c == '"' || c == '\'':
+			// Only a direct member of the container can be the selector, so deeper names are not kept.
+			member := &key
+			if depth != 1 {
+				member = new(string)
+			}
+			i = r.listString(b, text, i, field, member)
+			continue
+		case bare(c):
+			end := i + 1
+			for end < len(text) && (bare(text[end]) || text[end] == ':') {
+				end++
+			}
+			tok, rest := text[i:end], strings.TrimLeft(text[end:], " \t")
+			// A number can be a key, such as a PIN; other bare words are field names, booleans and the like.
+			number := digit(tok[0]) ||
+				len(tok) > 1 && strings.IndexByte("+-.", tok[0]) >= 0 && digit(tok[1])
+			isKey := rest != "" && (rest[0] == '=' || rest[0] == ':')
+			// The file's Reference may accept a number a direct member holds, such as a refresh interval it writes.
+			kept := depth == 1 && r.listKeeps(field, `"`+tok+`"`)
+			if number && !isKey && !kept {
+				b.WriteString(r.hide(tok))
+			} else {
+				b.WriteString(text[i:end])
+			}
+			key = ""
+			if isKey {
+				key = tok
+			}
+			i = end
+			continue
+		}
+		b.WriteByte(c)
+		i++
+		if depth == 0 {
+			break
+		}
+	}
+	return i
+}
+
+// headerAt reports whether the line text starts with is a TOML table header.
+func headerAt(text string) bool {
+	if end := strings.IndexByte(text, '\n'); end >= 0 {
+		text = text[:end]
+	}
+	return tableHeader.MatchString(text)
+}
+
+// listString copies the string at text[i] inside the credential container field to b, hidden unless it is a field
+// name, keeps allows it or it is the project selector named *key, and returns where the string ends. A field name
+// becomes *key.
+func (r redactor) listString(
+	b *strings.Builder,
+	text string,
+	i int,
+	field string,
+	key *string,
+) int {
 	c := text[i]
 	delim := text[i : i+1]
 	if strings.HasPrefix(text[i:], strings.Repeat(delim, 3)) {
@@ -449,12 +588,25 @@ func (r redactor) listString(b *strings.Builder, text string, i int, field strin
 	body, closed := text[i+len(delim):end], strings.HasPrefix(text[end:], delim)
 	if closed && !multi {
 		rest := strings.TrimLeft(text[end+1:], " \t")
-		if rest != "" && (rest[0] == ':' || rest[0] == '=') || r.listKeeps(field, delim+body+delim) {
+		name, value := strings.ToLower(*key), unquoted(delim, body)
+		*key = ""
+		if rest != "" && (rest[0] == ':' || rest[0] == '=') {
+			*key = body
+			b.WriteString(text[i : end+1])
+			return end + 1
+		}
+		container, _ := fieldValue(field, `""`)
+		if r.listKeeps(field, delim+body+delim) || r.selector(container, name, value) {
 			b.WriteString(text[i : end+1])
 			return end + 1
 		}
 	}
-	b.WriteString(delim + r.hide(body))
+	*key = ""
+	value := body
+	if closed && !multi {
+		value = unquoted(delim, body)
+	}
+	b.WriteString(delim + r.hideAs(body, value))
 	if !closed {
 		return end
 	}
@@ -543,9 +695,9 @@ func startsName(before string) bool {
 }
 
 // shownModel is a configured model value as setup prints it: a value shaped like a key, pasted there by mistake, is
-// hidden.
+// hidden. Control sequences and control/bidi characters go before redaction so a split token cannot be reassembled.
 func shownModel(model string) string {
-	return safe(keyShaped.ReplaceAllString(model, "<redacted>"))
+	return redact.SanitizeLine(model, "<redacted>")
 }
 
 // keeps reports whether a credential field's quoted value only says where a key is. field is the name with its
@@ -553,11 +705,47 @@ func shownModel(model string) string {
 func (r redactor) keeps(field, quoted string) bool {
 	name, v := fieldValue(field, quoted)
 	// A count equal to a value already hidden is hidden too, or it would give that value away.
-	return redact.Count(name, v) && r.seen[v] == 0 || r.located(name, v)
+	return redact.Count(name, v) && r.seen[v] == 0 || r.located(name, v) || r.selector("", name, v)
 }
 
 // located reports whether v, the value of the credential field name or a string inside it, only says where a key is.
 // A token count is not among them: inside a list or object the name belongs to the container, not to the value.
 func (r redactor) located(name, v string) bool {
 	return v == "" || launcherValue(v) || r.reference != nil && r.reference(name, v)
+}
+
+// projectHeaderLine is the selector header as one line of a headers field, as in ANTHROPIC_CUSTOM_HEADERS.
+var projectHeaderLine = regexp.MustCompile(
+	`(?i)^` + regexp.QuoteMeta(gateway.ProjectHeader) + `:[ \t]*(\S+)[ \t]*$`,
+)
+
+// selector reports whether v is the X-Aiven-Project selector rather than a credential, which a headers field would
+// otherwise hide. The project id is not secret and a setup preview must show which project a tool will select, but
+// only a file whose Reference accepts harness.ProjectHeader with the id shows it, and only at the header itself. name
+// is the value's own field name and container the name of the headers object or table holding it, "" when name is a
+// whole field, both lower case. The selector is a direct member named X-Aiven-Project of a headers container, a
+// dotted key ending in it under a headers table, or a headers field holding exactly that one header line, and its
+// value is a project UUID. A sibling header holding the same text, a selector under any other credential name, and an
+// id the diff hides elsewhere, which keeping it here would give away, stay hidden.
+func (r redactor) selector(container, name, v string) bool {
+	if r.reference == nil {
+		return false
+	}
+	header := strings.ToLower(gateway.ProjectHeader)
+	id := ""
+	switch {
+	case container != "":
+		if strings.Contains(container, "header") && name == header {
+			id = v
+		}
+	case strings.HasSuffix(name, "."+header):
+		if strings.Contains(strings.TrimSuffix(name, "."+header), "header") {
+			id = v
+		}
+	case strings.Contains(name, "header"):
+		if m := projectHeaderLine.FindStringSubmatch(v); m != nil {
+			id = m[1]
+		}
+	}
+	return gateway.ValidProject(id) && r.reference(header, id) && r.seen[id] == 0 && r.seen[v] == 0
 }

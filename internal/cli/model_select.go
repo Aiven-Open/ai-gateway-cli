@@ -86,11 +86,11 @@ func projectOverrideWarning(env config.Env, tool string, c configuredModel) stri
 	)
 }
 
-// projectOverrideNote is kept on the tool's outcome line; cmd is the launcher as the user ran it.
-func projectOverrideNote(env config.Env, cmd string, c configuredModel) string {
+// projectOverrideNote is kept on the tool's outcome line; launchCmd is how the user launches Claude Code.
+func projectOverrideNote(env config.Env, launchCmd string, c configuredModel) string {
 	return fmt.Sprintf("this folder has its own settings in %s that select %s, which this key does "+
-		"not grant; %s claude ignores that model, plain claude started here uses it",
-		safe(shortHomePath(env.UserHome, c.overrideFile)), shownModel(c.overrideModel), cmd)
+		"not grant; %s ignores that model, plain claude started here uses it",
+		safe(shortHomePath(env.UserHome, c.overrideFile)), shownModel(c.overrideModel), launchCmd)
 }
 
 // inspectConfiguredModel is the model tool is configured with, and for Claude Code the ungranted model a project
@@ -773,7 +773,8 @@ func selectToolModel(
 ) (harness.ModelSelection, string, error) {
 	if existing.present && !existing.granted {
 		p.ui.railWarn(fmt.Sprintf("%s: %s (%s) selects %s, which this key does not grant.",
-			toolLabel(tool), existing.file, existing.setting, shownModel(existing.model)))
+			toolLabel(tool), shortHomePath(env.UserHome, existing.file), existing.setting,
+			shownModel(existing.model)))
 	}
 	if tool == "claude" {
 		return selectClaudeModels(deps, p, env, table, existing, index, total, allowBack)

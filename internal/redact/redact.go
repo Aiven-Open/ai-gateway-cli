@@ -69,8 +69,12 @@ var (
 	// compactJWS is the alphabet of a compact JWS. base64 decoding skips line breaks, so it is checked first.
 	compactJWS = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`)
 	// csi is an ECMA-48 control sequence, such as a terminal color: ESC [, parameter and intermediate bytes, a final byte.
-	csi     = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
-	tokenRe = regexp.MustCompile(Token)
+	csi            = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+	tokenRe        = regexp.MustCompile(Token)
+	credentialText = regexp.MustCompile(
+		`(?i)(\b(?:bearer|aivenv1)\s+)\S+|` + Token + `|(["']?` + Name +
+			`["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|(?:(?:bearer|aivenv1)\s+)?[^\s,;}]+)`,
+	)
 )
 
 // JWS replaces with mask every compact JWS or JWE in s: base64url parts joined by dots whose first part decodes to a
@@ -119,6 +123,16 @@ func DisplayLine(s string) string { return normalize(s, true) }
 func MaskTokens(s string, mask func(string) string) string {
 	s = JWS(s, mask)
 	return tokenRe.ReplaceAllStringFunc(s, mask)
+}
+
+// MaskCredentialText masks credential values in error text, including opaque values after an auth scheme
+// or in a credential-named field. The scheme or field name stays. Normalize the text before calling it.
+func MaskCredentialText(s, replacement string) string {
+	s = JWS(s, func(string) string { return replacement })
+	return credentialText.ReplaceAllStringFunc(s, func(match string) string {
+		parts := credentialText.FindStringSubmatch(match)
+		return parts[1] + parts[2] + replacement
+	})
 }
 
 // Sanitize normalizes s for terminal display (stripping CSI sequences, control characters,

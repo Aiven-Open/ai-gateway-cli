@@ -5,7 +5,6 @@ package cli_test
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -163,12 +162,14 @@ var keyModels = map[string][]string{
 		"claude-sonnet",
 		"claude-sonnet-5-5",
 	),
-	keyMaxInput: maxInputEntries,
-	keyShort:    {sonnetEntry},
-	keyBare:     {sonnetEntry},
-	keyLong:     {sonnetEntry},
-	keyNoInfer:  {sonnetEntry},
-	keyQuoted:   {`{"id":"bad\"alias","object":"model","created":0,"owned_by":"x"}`},
+	keyMaxInput:    maxInputEntries,
+	keyShort:       {sonnetEntry},
+	keyBare:        {sonnetEntry},
+	keyLong:        {sonnetEntry},
+	keyNoInfer:     {sonnetEntry},
+	keyQuoted:      {`{"id":"bad\"alias","object":"model","created":0,"owned_by":"x"}`},
+	signInToken:    {sonnetEntry, opusEntry},
+	signInProjects: {sonnetEntry},
 }
 
 // gatewayDouble serves the catalogue and protocol-specific inference replies, journalling requests.
@@ -195,6 +196,12 @@ func (g *gatewayDouble) serve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":{"message":"Authentication Error"}}`))
+		return
+	}
+	// A sign-in that can use several projects must select one.
+	if key == signInProjects && r.Header.Get(gateway.ProjectHeader) == "" {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"message":"select a project with X-Aiven-Project"}}`))
 		return
 	}
 	if r.Method == http.MethodPost && key == keyNoInfer {
@@ -342,7 +349,7 @@ func (s *session) run(args ...string) result {
 	s.t.Helper()
 	s.out.Reset()
 	s.errb.Reset()
-	code := cli.Run(context.Background(), args, s.env, s.deps)
+	code := cli.Run(s.t.Context(), args, s.env, s.deps)
 	return result{code, s.out.String(), s.errb.String()}
 }
 
@@ -395,7 +402,7 @@ func (s *session) configured(tool string) *session {
 		HTTP:    s.deps.HTTP,
 		BaseURL: s.env.BaseURL,
 	}.Models(
-		context.Background(),
+		s.t.Context(),
 		keyValid,
 	)
 	if err != nil {
