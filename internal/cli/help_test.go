@@ -37,6 +37,18 @@ Commands
       Does not revoke a server key or unset inherited environment variables.
   models
       List your models by publisher, with exact ids for harness flags.
+  provider-credentials list|set|pause|resume|delete|test --org <id> [--token-stdin] [args]
+      Organization admins: manage the organization's own Anthropic and OpenAI keys
+      in the Aiven API, signed in with AIVEN_TOKEN or --token-stdin. A vendor key is
+      read from --secret-stdin or a hidden prompt, never from arguments.
+        list [--json]
+        set <provider> [--host <host>] [--credential-id <id>] [--secret-stdin] [--test-first]
+        pause --credential-id <id> | --provider <provider>
+        resume --credential-id <id> | --provider <provider>
+        delete <credential-id> [-y|--yes]
+        test <provider> --stored --credential-id <id>
+        test <provider> [--secret-stdin] [--host <host>]
+      provider: anthropic | openai. test exits non-zero unless the key is verified.
 
 Harnesses
   pi        Pi

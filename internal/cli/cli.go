@@ -38,6 +38,8 @@ func Run(ctx context.Context, args []string, env config.Env, deps Deps) int {
 		return listModels(ctx, env, deps)
 	case "logout":
 		return logout(env, deps)
+	case providerCredentialsCommand:
+		return providerCredentials(ctx, args[1:], env, deps)
 	default:
 		return fail(deps, "unknown command. Run: "+deps.command()+" --help")
 	}
@@ -51,6 +53,10 @@ func Informational(args, environ []string, deps Deps) (bool, int) {
 	}
 	presentation, _, _ := splitNative(args)
 	plain := slices.Contains(presentation, "--plain")
+	if len(args) >= 2 && args[0] == "help" && args[1] == providerCredentialsCommand {
+		writeProviderCredentialsHelp(deps, environ, plain)
+		return true, 0
+	}
 	if len(args) == 0 || slices.Contains([]string{"help", "-h", "--help"}, args[0]) {
 		writeHelp(deps, environ, plain)
 		return true, 0
@@ -92,7 +98,11 @@ func checkCommandArgs(cmd string, rest, environ []string, deps Deps) (bool, int)
 		before, _, _ = splitNative(rest)
 	}
 	if slices.ContainsFunc(before, func(a string) bool { return a == "--help" || a == "-h" }) {
-		writeHelp(deps, environ, slices.Contains(before, "--plain"))
+		if cmd == providerCredentialsCommand {
+			writeProviderCredentialsHelp(deps, environ, slices.Contains(before, "--plain"))
+		} else {
+			writeHelp(deps, environ, slices.Contains(before, "--plain"))
+		}
 		return true, 0
 	}
 	switch cmd {
@@ -110,6 +120,14 @@ func checkCommandArgs(cmd string, rest, environ []string, deps Deps) (bool, int)
 			return true, fail(deps, err.Error())
 		} else if o.tool == "" && deps.Prompter == nil {
 			return true, fail(deps, "launch: a harness is required without a terminal")
+		}
+	case providerCredentialsCommand:
+		o, err := parseProviderCredentials(rest, deps.command())
+		if err == nil {
+			err = checkProviderCredentialsInput(o, deps)
+		}
+		if err != nil {
+			return true, fail(deps, err.Error())
 		}
 	case "login", "logout", "models":
 		if len(rest) != 0 {
@@ -178,6 +196,23 @@ var helpCommands = []helpCommand{
 		"Does not revoke a server key or unset inherited environment variables.",
 	}},
 	{"models", "", []string{"List your models by publisher, with exact ids for harness flags."}},
+	{
+		"provider-credentials",
+		"list|set|pause|resume|delete|test --org <id> [--token-stdin] [args]",
+		[]string{
+			"Organization admins: manage the organization's own Anthropic and OpenAI keys",
+			"in the Aiven API, signed in with AIVEN_TOKEN or --token-stdin. A vendor key is",
+			"read from --secret-stdin or a hidden prompt, never from arguments.",
+			"  list [--json]",
+			"  set <provider> [--host <host>] [--credential-id <id>] [--secret-stdin] [--test-first]",
+			"  pause --credential-id <id> | --provider <provider>",
+			"  resume --credential-id <id> | --provider <provider>",
+			"  delete <credential-id> [-y|--yes]",
+			"  test <provider> --stored --credential-id <id>",
+			"  test <provider> [--secret-stdin] [--host <host>]",
+			"provider: anthropic | openai. test exits non-zero unless the key is verified.",
+		},
+	},
 }
 
 var helpOutput = []string{
@@ -188,15 +223,37 @@ var helpOutput = []string{
 	"Native launch arguments after a harness (or after --) are forwarded literally.",
 }
 
-// writeHelp styles only terminal stdout when neither the launcher flag nor the environment requests plain text.
-func writeHelp(deps Deps, environ []string, plain bool) {
+// flagValue returns the value of the flag at args[i], given as --flag=value or as the next argument, and the index
+// of the last argument it used.
+func flagValue(args []string, i int, cmd string) (string, int, error) {
+	flag, v, inline := strings.Cut(args[i], "=")
+	if inline {
+		if v == "" {
+			return "", i, fmt.Errorf("%s: %s needs a value", cmd, flag)
+		}
+		return v, i, nil
+	}
+	if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
+		return "", i, fmt.Errorf("%s: %s needs a value", cmd, flag)
+	}
+	return args[i+1], i + 1, nil
+}
+
+// helpUI styles only terminal stdout when neither the launcher flag nor the environment requests plain text.
+func helpUI(deps Deps, environ []string, plain bool) ui {
 	stdoutPlain := deps.Term.NoVT || deps.Term.StdoutNoVT
-	u := newUI(
+	return newUIWithEnv(
 		deps.Stdout,
 		deps.Term.StdoutTTY && !stdoutPlain,
 		nil,
 		plain || stdoutPlain || plainRequested(environ),
+		environ,
 	)
+}
+
+// writeHelp writes the launcher's help to stdout.
+func writeHelp(deps Deps, environ []string, plain bool) {
+	u := helpUI(deps, environ, plain)
 	u.printf("%s %s <command> [args]\n", u.paint(bold, "usage:"), deps.command())
 	u.heading("Commands")
 	for _, c := range helpCommands {

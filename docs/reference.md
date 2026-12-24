@@ -338,10 +338,11 @@ unset inherited environment variables.
 Each configured tool reads the key file of the gateway it was set up for, so
 a later login to another gateway changes no configured tool's key. Claude
 Code, Codex, GitHub Copilot CLI, Pi and OMP run a helper that prints that key
-file and fails without it; OpenCode reads the file when it starts. The launcher clears an
-inherited `AIVEN_AI_GATEWAY_KEY` when starting these file-backed tools and
+file and fails without it; OpenCode reads the file when it starts. The
+launcher clears an inherited `AIVEN_AI_GATEWAY_KEY` when starting these
+file-backed tools, clears `AIVEN_TOKEN` for every launched harness, and
 clears `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` for Claude
-Code, so a credential held in either is not sent to the gateway. For
+Code, so a credential held in either is not sent to the gateway or tool. For
 compatible manual configuration that reads `AIVEN_AI_GATEWAY_KEY`, launch
 sets it to the selected gateway's validated saved key. Unrelated inherited
 environment entries stay.
@@ -559,6 +560,97 @@ need to be made independent before setup. Without consumed YAML, legacy
 requests or writes: run `omp` once to let OMP migrate, then rerun setup. If
 native migration fails, fix the legacy file first. An `agent.db` alone does
 not trigger that refusal. Setup never changes the database.
+
+## Organization Provider Credentials
+
+`provider-credentials` lets an organization admin manage the vendor API keys
+the gateway sends instead of Aiven's, for Anthropic and OpenAI. It calls the
+Aiven API, not the gateway, at
+`/v1/organization/<organization_id>/ai-gateway/provider-credentials`, and
+reads no gateway key, gateway configuration (`AIVEN_AI_GATEWAY_BASE_URL`),
+home directory, working directory or harness file.
+
+| Subcommand | Request | Stdout |
+| --- | --- | --- |
+| `list --org <id> [--json]` | `GET …/provider-credentials` | Each vendor's stored credential status (`Active` or `Paused`, with `disable_time` when set), ID, host, last four key characters, creator and timestamps. `--json` prints the `providers` document. |
+| `set <provider> --org <id> [--host <host>] [--credential-id <id>] [--secret-stdin] [--test-first]` | `POST …/provider-credentials` (when none is stored) or `PUT …/provider-credential/<credential_id>` (when rotating an existing credential) | The stored credential's ID, host and last four key characters (noting when a rotated credential remains paused). |
+| `pause --org <id> (--credential-id <id> \| --provider <provider>)` | `PATCH …/provider-credential/<credential_id>` (`{"disabled": true}`) | The paused credential's ID, host and last four key characters. |
+| `resume --org <id> (--credential-id <id> \| --provider <provider>)` | `PATCH …/provider-credential/<credential_id>` (`{"disabled": false}`) | The resumed credential's ID, host and last four key characters. |
+| `delete <credential_id> --org <id> [-y\|--yes]` | `DELETE …/provider-credential/<credential_id>` | A confirmation. |
+| `test <provider> --org <id> --stored --credential-id <id>` | `POST …/provider-credentials/test`, `mode: stored` | The outcome, vendor HTTP status and message when available. |
+| `test <provider> --org <id> [--secret-stdin] [--host <host>]` | `POST …/provider-credentials/test`, `mode: candidate` | The outcome, vendor HTTP status and message. The key is not stored. |
+
+`<provider>` is `anthropic` or `openai`. `--host`
+takes the vendor's canonical API host: `api.anthropic.com` for Anthropic,
+`api.openai.com` (the default on initial create) or `eu.api.openai.com` for
+OpenAI. When `set` rotates an existing credential (with or without
+`--credential-id` or `--test-first`), omitting `--host` keeps the existing
+credential's `canonical_host` so data residency is preserved; pass `--host`
+explicitly to change it. `<organization_id>` is an Aiven organization id,
+`org` followed by letters and digits; credential ids are Aiven provider
+credential ids (`aigc` followed by 11 lowercase ASCII letters or digits,
+such as `aigc01ab23cd45e`), as `list` shows them. `list` ignores unknown
+providers returned by newer API versions. Each stored secret has its own
+credential ID. Use that ID with `test --stored`, `delete`, or explicit
+`pause`/`resume`/`set --credential-id`. Passing `--provider` to `pause` or
+`resume` looks up the provider's stored credential ID via
+`GET …/provider-credentials` before sending `PATCH`.
+
+The command reads the Aiven API token strictly from `--token-stdin` (the first
+line of piped or redirected stdin) or `AIVEN_TOKEN`; there is no interactive
+token prompt. It sends `Authorization: Bearer <token>`, preserving an explicit
+`Bearer ` or `aivenv1 ` prefix if already present in the token. `AIVEN_WEB_URL`
+overrides the default `https://api.aiven.io` origin; it must be HTTPS and is
+checked only by this command, so a value set for another tool does not break
+`setup` or `launch`. Redirects are refused, so the token and key reach only
+that origin.
+
+`set` and a candidate `test` read the vendor key from the first line of
+piped or redirected stdin with `--secret-stdin`, otherwise from a hidden
+terminal prompt; without a terminal, `--secret-stdin` is required. Both
+`--token-stdin` and `--secret-stdin` refuse terminal stdin so typed or pasted
+credentials never echo. Only the `\n` or `\r\n` line ending is removed; a
+bare trailing `\r` at EOF stays and fails validation.
+`--secret`, `--token`, `--key`, `--api-key` and `--password` are refused,
+and no error repeats an argument, since it may be a pasted key.
+`--token-stdin` cannot be combined with `--secret-stdin` (or used for `set`
+and candidate `test`, which need stdin for the vendor key); set
+`AIVEN_TOKEN` instead. Before any request the key is checked offline, as the
+Aiven API checks it before storing it:
+
+- 16 to 512 characters, each printable non-space ASCII (`0x21` to `0x7e`),
+  so surrounding spaces and tabs are refused rather than trimmed.
+- Anthropic keys start with `sk-ant-`; admin keys (`sk-ant-admin…`) are
+  refused.
+- OpenAI keys start with `sk-` (`sk-proj-…`, `sk-svcacct-…` and legacy
+  keys); keys starting with `sk-ant-`, `sk-admin` or `sk-aig` are refused.
+
+The API verifies candidate keys before storing or rotating them and returns
+HTTP `422` (`ai_gateway_provider_credential_validation_failed`) when the
+pre-swap probe does not pass, leaving any existing key untouched; `set`
+surfaces the failure on stderr and exits non-zero without printing a saved
+confirmation. Optional `set --test-first` resolves any existing credential
+and host first, then tests the key in candidate mode against that host and
+stops before `POST`/`PUT` unless the outcome is `verified` or
+`inference_verified`. `test` validates the outcome and any vendor HTTP status
+before printing, redacting any returned message, and exits zero only for
+`verified` or `inference_verified`. Without `--yes`, `delete` asks for
+confirmation on a terminal and refuses without one. Only `y` or `yes` deletes.
+
+The Aiven API origin and organization go to stderr first, with errors.
+Transport failures emit fixed diagnostics without unwrapping raw URL errors
+that could contain a malformed redirect `Location`. Error messages from the
+API have control characters removed and the token, the key and anything shaped
+like a credential replaced with `[redacted]`. Recognized Aiven API error
+codes (`user_not_organization_admin`,
+`ai_gateway_provider_credential_validation_failed`,
+`ai_gateway_provider_credential_not_found`,
+`ai_gateway_provider_credential_conflict`, and
+`ai_gateway_provider_credential_already_exists`) are preserved before
+redaction; an HTTP `401` adds a hint to check `AIVEN_TOKEN` or
+`--token-stdin`, and an HTTP `409`
+(`ai_gateway_provider_credential_conflict`) on `test --stored` directs
+callers to resume the key if paused or run `list` if it was rotated.
 
 ## Output Streams and Terminal Safety
 

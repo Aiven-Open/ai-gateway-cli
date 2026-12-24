@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/aiven-open/ai-gateway-cli/internal/aivenapi"
 	"github.com/aiven-open/ai-gateway-cli/internal/execx"
 	"github.com/aiven-open/ai-gateway-cli/internal/fsutil"
 	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
@@ -19,7 +20,7 @@ type Deps struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
-	// HTTP defaults to a client with the gateway timeout.
+	// HTTP defaults to a client with the timeout of the API called: the gateway or the Aiven API.
 	HTTP *http.Client
 	// Runner execs the harness a launch command prepared.
 	Runner execx.Runner
@@ -55,6 +56,15 @@ func (d Deps) gateway(baseURL string) gateway.Client {
 		c = gateway.NewHTTPClient()
 	}
 	return gateway.Client{HTTP: c, BaseURL: baseURL}
+}
+
+// aivenAPI is a client for the Aiven API at origin, signed in with token.
+func (d Deps) aivenAPI(origin, token string) aivenapi.Client {
+	c := d.HTTP
+	if c == nil {
+		c = aivenapi.NewHTTPClient()
+	}
+	return aivenapi.Client{HTTP: c, BaseURL: origin, Token: token}
 }
 
 func (d Deps) now() time.Time {
