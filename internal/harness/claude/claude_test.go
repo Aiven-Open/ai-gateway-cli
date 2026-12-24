@@ -449,14 +449,14 @@ func TestAPIKeyHelperReadsOnlyItsGatewaysKeyFile(t *testing.T) {
 
 func TestReadyAcceptsOnlyAivenWiringInEitherSettingsFile(t *testing.T) {
 	in := input(t)
-	if err := claude.Ready(in.UserHome, baseURL); err == nil {
+	if err := claude.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready without settings")
 	}
 	setUp(t, in)
-	if err := claude.Ready(in.UserHome, baseURL); err != nil {
+	if err := claude.Ready(in.UserHome, baseURL, nil); err != nil {
 		t.Errorf("Ready after setup: %v", err)
 	}
-	if err := claude.Ready(in.UserHome, "https://other.example"); err == nil {
+	if err := claude.Ready(in.UserHome, "https://other.example", nil); err == nil {
 		t.Error("Ready for another gateway")
 	}
 	settings := filepath.Join(in.UserHome, claude.SettingsFile)
@@ -469,7 +469,7 @@ func TestReadyAcceptsOnlyAivenWiringInEitherSettingsFile(t *testing.T) {
 		settings,
 		strings.ReplaceAll(string(data), creds.Rel(baseURL), creds.Rel(config.DefaultBaseURL)),
 	)
-	if err := claude.Ready(in.UserHome, baseURL); err == nil {
+	if err := claude.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready with another gateway's key helper")
 	}
 	// The Aiven Console's helper falls back to the environment, which names no gateway.
@@ -489,7 +489,7 @@ func TestReadyAcceptsOnlyAivenWiringInEitherSettingsFile(t *testing.T) {
 	}
 	fallback, _ := json.Marshal(raw)
 	write(t, settings, strings.Replace(string(data), string(helper), string(fallback), 1))
-	if err := claude.Ready(in.UserHome, baseURL); err == nil {
+	if err := claude.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready with a key helper that falls back to the environment")
 	}
 	write(t, settings, string(data))
@@ -499,7 +499,7 @@ func TestReadyAcceptsOnlyAivenWiringInEitherSettingsFile(t *testing.T) {
 	if err := os.Remove(filepath.Join(in.UserHome, claude.SettingsFile)); err != nil {
 		t.Fatal(err)
 	}
-	if err := claude.Ready(in.UserHome, baseURL); err != nil {
+	if err := claude.Ready(in.UserHome, baseURL, nil); err != nil {
 		t.Errorf("Ready with only settings.json wired: %v", err)
 	}
 	write(
@@ -507,7 +507,7 @@ func TestReadyAcceptsOnlyAivenWiringInEitherSettingsFile(t *testing.T) {
 		filepath.Join(in.UserHome, ".claude/settings.json"),
 		`{"apiKeyHelper":"cat ~/key","env":{"ANTHROPIC_BASE_URL":"`+baseURL+`"}}`,
 	)
-	if err := claude.Ready(in.UserHome, baseURL); err == nil {
+	if err := claude.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready with another key helper")
 	}
 }
@@ -518,7 +518,7 @@ func TestReadyAndLaunchRefuseAMissingHome(t *testing.T) {
 	setUp(t, in)
 	t.Chdir(in.UserHome)
 	in.UserHome = ""
-	if err := claude.Ready("", baseURL); err == nil || !errors.Is(err, config.ErrNoHome) {
+	if err := claude.Ready("", baseURL, nil); err == nil || !errors.Is(err, config.ErrNoHome) {
 		t.Errorf("Ready without a home: %v", err)
 	}
 	if _, err := claude.Launch(in); err == nil || !errors.Is(err, config.ErrNoHome) {
@@ -569,6 +569,123 @@ func TestLaunchPassesOnlyLauncherOwnedSettingsAndTheKeyHelper(t *testing.T) {
 		if !slices.Contains(plan.Env, kv) {
 			t.Errorf("env lacks %q: %q", kv, plan.Env)
 		}
+	}
+}
+
+const project = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+// signIn is a sign-in profile as setup --idp hands it on; the launcher path has a space, which the shell line quotes.
+func signIn(projectID string) *harness.IdP {
+	return &harness.IdP{
+		Profile:   "work",
+		ProjectID: projectID,
+		Command:   filepath.Join(string(filepath.Separator), "opt", "my tools", "aiven-ai-gateway"),
+		Gateway:   baseURL,
+	}
+}
+
+// With a sign-in profile the settings run the token command for the profile, every 4 minutes so a token is never
+// reused past the token cache's 5-minute margin, and send the pinned project; without a pinned project the header is
+// blank, so one inherited from the environment sends nothing. Launch carries the same wiring inline and in the
+// environment, never a key, and claims the sign-in.
+func TestSetupAndLaunchWithASignInProfileRunTheTokenCommand(t *testing.T) {
+	t.Parallel()
+	for name, projectID := range map[string]string{"project pinned": project, "single project": ""} {
+		in := input(t)
+		in.IdP = signIn(projectID)
+		helper, err := in.IdP.CommandLine(runtime.GOOS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := ""
+		if projectID != "" {
+			header = "X-Aiven-Project: " + projectID
+		}
+		plan, err := claude.Setup(in)
+		if err != nil || !plan.UsesIdP || len(plan.Files) != 1 {
+			t.Fatalf("%s: plan %+v, %v", name, plan, err)
+		}
+		f := plan.Files[0]
+		cfg := decode(t, f.Data)
+		env, _ := cfg["env"].(map[string]any)
+		if cfg["apiKeyHelper"] != helper || env["CLAUDE_CODE_API_KEY_HELPER_TTL_MS"] != "240000" ||
+			env["ANTHROPIC_CUSTOM_HEADERS"] != header || env["ANTHROPIC_API_KEY"] != "" {
+			t.Errorf("%s: settings %v", name, cfg)
+		}
+		for field, value := range map[string]string{
+			"apikeyhelper": helper, "claude_code_api_key_helper_ttl_ms": "240000", "x-aiven-project": project,
+		} {
+			if !f.Reference(field, value) {
+				t.Errorf("%s: preview hides %s %q", name, field, value)
+			}
+		}
+		if f.Reference("apikeyhelper", claude.APIKeyHelper(baseURL)) {
+			t.Errorf("%s: preview shows another helper", name)
+		}
+		write(t, f.Path, string(f.Data))
+		if err := claude.Ready(in.UserHome, baseURL, in.IdP); err != nil {
+			t.Errorf("%s: Ready = %v", name, err)
+		}
+		if err := claude.Ready(in.UserHome, baseURL, nil); err == nil {
+			t.Errorf("%s: a key launch accepted the token command", name)
+		}
+		other := *in.IdP
+		other.Profile = "other"
+		if err := claude.Ready(in.UserHome, baseURL, &other); err == nil {
+			t.Errorf("%s: another profile accepted this profile's token command", name)
+		}
+		launch, err := claude.Launch(in)
+		if err != nil || !launch.UsesIdP {
+			t.Fatalf("%s: launch %+v, %v", name, launch, err)
+		}
+		inline := decode(t, []byte(launch.Argv[2]))
+		inlineEnv, _ := inline["env"].(map[string]any)
+		if inline["apiKeyHelper"] != helper ||
+			inlineEnv["CLAUDE_CODE_API_KEY_HELPER_TTL_MS"] != "240000" ||
+			inlineEnv["ANTHROPIC_CUSTOM_HEADERS"] != header {
+			t.Errorf("%s: inline settings %v", name, inline)
+		}
+		for _, kv := range []string{
+			"ANTHROPIC_CUSTOM_HEADERS=" + header, "CLAUDE_CODE_API_KEY_HELPER_TTL_MS=240000", "ANTHROPIC_API_KEY=",
+		} {
+			if !slices.Contains(launch.Env, kv) {
+				t.Errorf("%s: env lacks %q: %q", name, kv, launch.Env)
+			}
+		}
+	}
+}
+
+// Switching a sign-in setup back to the key restores the key helper, Claude Code's default TTL and a blank selector,
+// and a TTL the user chose themselves stays.
+func TestSetupWithTheKeyAfterASignInRestoresTheKeyWiring(t *testing.T) {
+	t.Parallel()
+	in := input(t)
+	in.IdP = signIn(project)
+	setUp(t, in)
+	in.IdP = nil
+	setUp(t, in)
+	settings, err := harness.ReadObject(filepath.Join(in.UserHome, claude.SettingsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := settings["env"].(map[string]any)
+	if _, ttl := env["CLAUDE_CODE_API_KEY_HELPER_TTL_MS"]; ttl ||
+		settings["apiKeyHelper"] != claude.APIKeyHelper(baseURL) ||
+		env["ANTHROPIC_CUSTOM_HEADERS"] != "" {
+		t.Errorf("settings %v", settings)
+	}
+	launch, err := claude.Launch(in)
+	if err != nil || launch.UsesIdP || slices.ContainsFunc(launch.Env, func(kv string) bool {
+		return strings.HasPrefix(kv, "CLAUDE_CODE_API_KEY_HELPER_TTL_MS=")
+	}) {
+		t.Errorf("key launch %+v, %v", launch, err)
+	}
+	write(t, filepath.Join(in.UserHome, claude.SettingsFile),
+		`{"apiKeyHelper":"x","env":{"CLAUDE_CODE_API_KEY_HELPER_TTL_MS":"60000"}}`)
+	setUp(t, in)
+	settings, _ = harness.ReadObject(filepath.Join(in.UserHome, claude.SettingsFile))
+	if env, _ := settings["env"].(map[string]any); env["CLAUDE_CODE_API_KEY_HELPER_TTL_MS"] != "60000" {
+		t.Errorf("the user's TTL was not kept: %v", env)
 	}
 }
 

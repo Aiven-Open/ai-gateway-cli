@@ -9,6 +9,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aiven-open/ai-gateway-cli/internal/creds"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
 )
 
 func (s *session) ompModelsYML() string { return filepath.Join(s.fakeHome, ".omp/agent/models.yml") }
@@ -264,5 +269,101 @@ func TestOmpInitForwardsLikeLaunch(t *testing.T) {
 				t.Fatal("omp init modified configuration files")
 			}
 		})
+	}
+}
+
+// ompKeyRecord is an auth_credentials record as SQLite stores it in agent.db: a header of serial types for id (the
+// rowid, stored NULL), provider, credential_type, data, disabled_cause, identity_key and the two times, then the values.
+func ompKeyRecord(provider, kind, disabled string) []byte {
+	data := `{"key":"placeholder"}`
+	text := func(s string) byte {
+		if s == "" {
+			return 0
+		}
+		return byte(13 + 2*len(s))
+	}
+	header := []byte{0, text(provider), text(kind), text(data), text(disabled), 0, 1, 1}
+	record := append([]byte{byte(len(header) + 1)}, header...)
+	return append(record, []byte(provider+kind+data+disabled+"\x01\x01")...)
+}
+
+// setup --idp writes pi's and OMP's provider to run the token command for the profile and select its project, and
+// launch starts them with no key in the environment and no key file anywhere.
+func TestPiAndOmpWithASignInProfileRunTheTokenCommand(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"pi", "omp"} {
+		g := newGatewayDouble(t)
+		s := newSession(t, g)
+		p := s.pkceProfile()
+		p.ProjectID = signInProject
+		s.signedIn("work", p, signInProjects, signInExpiry)
+		if r := s.run("setup", tool, "--idp", "--profile", "work", "--yes"); r.code != 0 ||
+			strings.Contains(r.stdout+r.stderr, signInProjects) {
+			t.Fatalf("%s: setup exit %d, stderr %q", tool, r.code, r.stderr)
+		}
+		signIn := &harness.IdP{
+			Profile: "work", ProjectID: signInProject, Command: launcher(t), Gateway: g.URL,
+		}
+		ready := map[string]func(string, string, *harness.IdP) (bool, error){"pi": pi.Ready, "omp": omp.Ready}[tool]
+		if needsEnv, err := ready(s.fakeHome, g.URL, signIn); err != nil || needsEnv {
+			t.Errorf("%s: written wiring Ready = %v, %v", tool, needsEnv, err)
+		}
+		if r := s.run("launch", "--profile", "work", tool); r.code != 0 {
+			t.Fatalf("%s: launch exit %d, stderr %q", tool, r.code, r.stderr)
+		}
+		c := s.launched()
+		if c.name != tool || strings.Contains(strings.Join(c.env, "\n"), signInProjects) {
+			t.Errorf("%s: exec %q with a token in its environment", tool, c.name)
+		}
+		if _, ok := c.envVar(creds.EnvVar); ok {
+			t.Errorf("%s: %s set", tool, creds.EnvVar)
+		}
+		if _, err := os.Stat(s.keyPath()); !os.IsNotExist(err) {
+			t.Errorf("%s: a key file exists: %v", tool, err)
+		}
+	}
+}
+
+// OMP may send a key saved for aiven with /login instead of the sign-in token after the gateway refuses a request, so
+// setup --idp omp and doctor --profile warn about one; a disabled key, another provider's key and a key setup do not.
+func TestSignInWarnsAboutAKeyOMPSavedForAiven(t *testing.T) {
+	t.Parallel()
+	const warning = "may hold an API key saved for aiven"
+	for name, tc := range map[string]struct {
+		record []byte
+		idp    bool
+		want   bool
+	}{
+		"saved aiven key":      {ompKeyRecord("aiven", "api_key", ""), true, true},
+		"disabled aiven key":   {ompKeyRecord("aiven", "api_key", "revoked"), true, false},
+		"another provider key": {ompKeyRecord("openai", "api_key", ""), true, false},
+		"key setup":            {ompKeyRecord("aiven", "api_key", ""), false, false},
+	} {
+		s := newSession(t, newGatewayDouble(t))
+		args := []string{"setup", "omp", "--yes"}
+		if tc.idp {
+			s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
+			args = append(args, "--idp", "--profile", "work")
+		} else {
+			s.loggedIn(keyValid)
+		}
+		db := filepath.Join(s.fakeHome, filepath.FromSlash(omp.AgentDB))
+		if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(db, append(make([]byte, 100), tc.record...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := s.run(args...)
+		if r.code != 0 || strings.Contains(r.stderr, warning) != tc.want ||
+			strings.Contains(r.stderr, "placeholder") {
+			t.Errorf("%s: setup exit %d, stderr %q", name, r.code, r.stderr)
+		}
+		if tc.idp {
+			r = s.run("doctor", "--profile", "work")
+			if strings.Contains(r.stdout, warning) != tc.want || strings.Contains(r.stdout, "placeholder") {
+				t.Errorf("%s: doctor stdout %q", name, r.stdout)
+			}
+		}
 	}
 }

@@ -31,6 +31,138 @@ func (s *session) launched() execCall {
 	return s.runner.calls[0]
 }
 
+// setup --idp writes the token command for the profile, its TTL and the pinned project; launch then starts
+// Claude Code with the same wiring inline and in its environment, and no key anywhere.
+func TestClaudeWithASignInProfileRunsTheTokenCommand(t *testing.T) {
+	t.Parallel()
+	for name, project := range map[string]string{"project pinned": signInProject, "single project": ""} {
+		g := newGatewayDouble(t)
+		s := newSession(t, g)
+		p := s.pkceProfile()
+		p.ProjectID = project
+		tok := signInToken
+		if project != "" {
+			tok = signInProjects
+		}
+		s.signedIn("work", p, tok, signInExpiry)
+		helper, err := (harness.IdP{Profile: "work", Command: launcher(t), Gateway: g.URL}).CommandLine(
+			runtime.GOOS,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := ""
+		if project != "" {
+			header = "X-Aiven-Project: " + project
+		}
+		r := s.run("setup", "claude", "--idp", "--profile", "work", "--yes")
+		if r.code != 0 || strings.Contains(r.stdout+r.stderr, tok) {
+			t.Fatalf("%s: setup exit %d, stderr %q", name, r.code, r.stderr)
+		}
+		settings, err := harness.ReadObject(filepath.Join(s.fakeHome, claude.SettingsFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, _ := settings["env"].(map[string]any)
+		if settings["apiKeyHelper"] != helper || env["ANTHROPIC_CUSTOM_HEADERS"] != header ||
+			env["CLAUDE_CODE_API_KEY_HELPER_TTL_MS"] != "240000" {
+			t.Errorf("%s: settings %v", name, settings)
+		}
+		if r := s.run("launch", "--profile", "work", "claude"); r.code != 0 {
+			t.Fatalf("%s: launch exit %d, stderr %q", name, r.code, r.stderr)
+		}
+		c := s.launched()
+		var inline map[string]any
+		if err := json.Unmarshal([]byte(c.argv[2]), &inline); err != nil {
+			t.Fatal(err)
+		}
+		if inline["apiKeyHelper"] != helper {
+			t.Errorf("%s: inline helper %v", name, inline["apiKeyHelper"])
+		}
+		for variable, want := range map[string]string{
+			"ANTHROPIC_CUSTOM_HEADERS": header, "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "240000",
+			"ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "",
+		} {
+			if v, ok := c.envVar(variable); !ok || v != want {
+				t.Errorf("%s: %s = %q, %v; want %q", name, variable, v, ok, want)
+			}
+		}
+		if _, ok := c.envVar(creds.EnvVar); ok || strings.Contains(strings.Join(c.env, "\n"), tok) {
+			t.Errorf("%s: the launch environment carries a credential", name)
+		}
+		if _, err := os.Stat(s.keyPath()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: a key file exists: %v", name, err)
+		}
+	}
+}
+
+// Settings for the key do not start a sign-in launch, and sign-in settings do not start a key launch; each names the
+// setup command that rewires it.
+func TestClaudeLaunchRefusesTheOtherCredentialsWiring(t *testing.T) {
+	t.Parallel()
+	s := newSession(t, newGatewayDouble(t)).loggedIn(keyValid).configured("claude")
+	s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
+	r := s.run("launch", "--profile", "work", "claude")
+	if r.code != 1 || len(s.runner.calls) != 0 ||
+		!strings.Contains(r.stderr, "setup claude --idp --profile work") {
+		t.Errorf("key wiring: exit %d, calls %d, stderr %q", r.code, len(s.runner.calls), r.stderr)
+	}
+	s = newSession(t, newGatewayDouble(t)).loggedIn(keyValid)
+	s.signedIn("work", s.pkceProfile(), signInToken, signInExpiry)
+	if r := s.run("setup", "claude", "--idp", "--profile", "work", "--yes"); r.code != 0 {
+		t.Fatalf("setup exit %d, stderr %q", r.code, r.stderr)
+	}
+	if r := s.run("launch", "claude"); r.code != 1 || len(s.runner.calls) != 0 ||
+		!strings.Contains(r.stderr, "credential helper") {
+		t.Errorf("sign-in wiring: exit %d, calls %d, stderr %q", r.code, len(s.runner.calls), r.stderr)
+	}
+}
+
+// During setup --idp with a --project override, both the Claude model picker ad-hoc note and the
+// project-override outcome note include --profile and --project, and running the advertised
+// launch command starts Claude with --model and the overridden X-Aiven-Project header.
+func TestClaudeSignInSetupNotesAndAdHocLaunchKeepProjectOverride(t *testing.T) {
+	t.Parallel()
+	g := newGatewayDouble(t)
+	s := newSession(t, g)
+	s.signedIn("work", s.pkceProfile(), signInProjects, signInExpiry)
+	s.writeProjectSettings("settings.local.json", `{"model":"claude-retired"}`)
+	// Menu: 2 = Choose models, then pick "1" (claude-sonnet), then 2 = No (launcher only), then 1 = Apply.
+	s.deps.Prompter = &scriptedPrompter{answers: []string{"2", "1", "2", "1"}}
+	r := s.run("setup", "claude", "--idp", "--profile", "work", "--project", signInProject, "--plain")
+	if r.code != 0 {
+		t.Fatalf("setup exit %d, stderr:\n%s", r.code, r.stderr)
+	}
+	wantLaunch := "aiven-ai-gateway launch --profile work --project " + signInProject + " claude"
+	for _, want := range []string{
+		"Other granted models still work with " + wantLaunch + " --model <id>.",
+		wantLaunch + " ignores that model, plain claude started here uses it",
+	} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("setup stderr lacks %q:\n%s", want, r.stderr)
+		}
+	}
+	if strings.Contains(r.stderr, "aiven-ai-gateway claude --model") ||
+		strings.Contains(r.stderr, "aiven-ai-gateway claude ignores that model") {
+		t.Errorf("setup --idp stderr dropped --profile/--project from Claude hint:\n%s", r.stderr)
+	}
+	if lr := s.run(
+		"launch", "--profile", "work", "--project", signInProject, "claude", "--model", "claude-sonnet",
+	); lr.code != 0 {
+		t.Fatalf("launch exit %d, stderr:\n%s", lr.code, lr.stderr)
+	}
+	c := s.launched()
+	if !slices.Equal(c.argv[len(c.argv)-2:], []string{"--model", "claude-sonnet"}) {
+		t.Errorf("argv = %q, want trailing --model claude-sonnet", c.argv)
+	}
+	if got, _ := c.envVar("ANTHROPIC_CUSTOM_HEADERS"); got != "X-Aiven-Project: "+signInProject {
+		t.Errorf("ANTHROPIC_CUSTOM_HEADERS = %q, want X-Aiven-Project: %s", got, signInProject)
+	}
+	if _, err := os.Stat(s.keyPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("key file stat = %v, want none created", err)
+	}
+}
+
 func TestClaudeLaunchesWithGatewayEnvAndOverlay(t *testing.T) {
 	g := newGatewayDouble(t)
 	s := newSession(t, g).loggedIn(keyValid)

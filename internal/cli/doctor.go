@@ -22,6 +22,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/fsutil"
 	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
 	"github.com/aiven-open/ai-gateway-cli/internal/idp"
 	"github.com/aiven-open/ai-gateway-cli/internal/redact"
 )
@@ -143,6 +144,14 @@ func (r *checkReport) profile(ctx context.Context, name string, env config.Env, 
 		r.info("project: none; the gateway uses your only project")
 	}
 	r.launcher(env, deps)
+	if msg := ompStoredKeyWarning(env.UserHome); msg != "" {
+		r.u.heading("OMP")
+		r.warn(msg)
+	}
+	if err := pi.SavedCredential(env.UserHome); err != nil {
+		r.u.heading("Pi")
+		r.warn(err.Error())
+	}
 	if prof.Provider == idp.EntraAz {
 		r.azureHints(env)
 	}

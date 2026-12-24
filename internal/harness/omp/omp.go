@@ -12,6 +12,7 @@ import (
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
+	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
@@ -19,6 +20,16 @@ import (
 // APIKey makes OMP run the key helper of the gateway at baseURL: OMP runs a value starting with ! through /bin/sh,
 // or on Windows its embedded bash-like shell, and caches its output until a 401.
 func APIKey(baseURL string) string { return "!" + creds.CommandLine(baseURL, runtime.GOOS) }
+
+// apiKey is the provider's apiKey for the gateway at baseURL: with signIn, its token command, which OMP runs the same
+// way as the key helper and runs again after a 401, and without one APIKey.
+func apiKey(baseURL string, signIn *harness.IdP) (string, error) {
+	if signIn == nil {
+		return APIKey(baseURL), nil
+	}
+	line, err := signIn.CommandLine(runtime.GOOS)
+	return "!" + line, err
+}
 
 // ModelFor returns the --model value for sel against table, falling back to SonnetOrFirst.
 func ModelFor(table []models.Model, sel harness.ModelSelection) string {
@@ -76,9 +87,21 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		}
 		list = append(list, entry)
 	}
-	data, err := mergeConfig(modelPath, "providers", "aiven", map[string]any{
-		"baseUrl": in.BaseURL + "/v1", "apiKey": APIKey(in.BaseURL), "auth": "apiKey", "models": list,
-	})
+	key, err := apiKey(in.BaseURL, in.IdP)
+	if err != nil {
+		return harness.Plan{}, err
+	}
+	// The provider is replaced whole, so a selector from an earlier setup goes with it.
+	provider := map[string]any{
+		"baseUrl": in.BaseURL + "/v1",
+		"apiKey":  key,
+		"auth":    "apiKey",
+		"models":  list,
+	}
+	if in.IdP != nil && in.IdP.ProjectID != "" {
+		provider["headers"] = map[string]any{gateway.ProjectHeader: in.IdP.ProjectID}
+	}
+	data, err := mergeConfig(modelPath, "providers", "aiven", provider)
 	if err != nil {
 		return harness.Plan{}, err
 	}
@@ -86,6 +109,9 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		return harness.Plan{}, err
 	}
 	files := []harness.File{{Path: modelPath, Data: data, Backup: true, Models: true}}
+	if in.IdP != nil {
+		files[0].Reference = harness.CommandReference(key)
+	}
 	if in.Default {
 		data, err = mergeConfig(configPath, "modelRoles", "default", ModelFor(in.Table, in.Selection))
 		if err != nil {
@@ -93,7 +119,7 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		}
 		files = append(files, harness.File{Path: configPath, Data: data, Backup: true})
 	}
-	return harness.Plan{Files: files}, nil
+	return harness.Plan{Files: files, UsesIdP: in.IdP != nil}, nil
 }
 
 func deref(f *float64) float64 {
@@ -128,7 +154,7 @@ func Launch(in harness.Input) (harness.Plan, error) {
 			)
 		}
 	}
-	return harness.Plan{Argv: append([]string{"omp"}, args...)}, nil
+	return harness.Plan{Argv: append([]string{"omp"}, args...), UsesIdP: in.IdP != nil}, nil
 }
 
 func provider(home string) (map[string]any, error) {
@@ -145,8 +171,9 @@ func provider(home string) (map[string]any, error) {
 	return p, nil
 }
 
-// Ready validates native-consumed wiring without interpreting project or scope overrides.
-func Ready(home, baseURL string) (bool, error) {
+// Ready validates native-consumed wiring without interpreting project or scope overrides. With signIn the provider
+// must run its token command and select its project, since OMP reads both from the file.
+func Ready(home, baseURL string, signIn *harness.IdP) (bool, error) {
 	// An empty home would make the paths relative, naming files in the working directory.
 	if home == "" {
 		return false, config.ErrNoHome
@@ -163,8 +190,12 @@ func Ready(home, baseURL string) (bool, error) {
 		return false, err
 	}
 	list, _ := p["models"].([]any)
-	if p["apiKey"] != APIKey(baseURL) && p["apiKey"] != creds.EnvVar || p["auth"] != "apiKey" ||
-		len(list) == 0 {
+	key, err := apiKey(baseURL, signIn)
+	if err != nil {
+		return false, err
+	}
+	envKey := signIn == nil && p["apiKey"] == creds.EnvVar
+	if p["apiKey"] != key && !envKey || p["auth"] != "apiKey" || len(list) == 0 {
 		return false, errors.New("normal OMP models YAML has no compatible Aiven provider")
 	}
 	for _, entry := range list {
@@ -175,5 +206,14 @@ func Ready(home, baseURL string) (bool, error) {
 			return false, errors.New("normal OMP models YAML has incompatible Aiven model wiring")
 		}
 	}
-	return p["apiKey"] == creds.EnvVar, nil
+	if signIn != nil {
+		if got := harness.HeaderValue(p["headers"], gateway.ProjectHeader); got != signIn.ProjectID {
+			return false, fmt.Errorf(
+				"normal OMP models YAML selects project %q, not %q",
+				got,
+				signIn.ProjectID,
+			)
+		}
+	}
+	return envKey, nil
 }

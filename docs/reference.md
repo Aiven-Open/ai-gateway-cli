@@ -377,25 +377,34 @@ redirected installations manually. OMP additionally refuses `OMP_PROFILE`,
 (`oidc-pkce` in a browser, `entra-az` through Azure CLI, or a local `exec`
 token helper), checks that the token lists models, then saves the profile in
 `~/.config/aiven/ai-gateway-auth.json` and its tokens in
-`~/.cache/aiven/ai-gateway-tokens`, both mode `0600`. `doctor --profile
-<name>` checks the files, the token's claims and expiry, and model access
-without printing the token. `logout --profile <name>` removes the profile
-and its cached tokens and leaves tool configuration in place.
+`~/.cache/aiven/ai-gateway-tokens`, both mode `0600`. `setup <tool> --idp
+--profile <name> [--project <uuid>]` wires Codex, Claude Code, Pi or OMP to
+run the token command instead of reading a key file, and sends the project
+as `X-Aiven-Project`; no key file is read or written. GitHub Copilot CLI and
+OpenCode have no sign-in adapter (OpenCode sign-in requires a future
+verified dynamic-bearer plugin hook), so `setup <tool> --idp` and `launch
+--profile <name> <tool>` refuse both and write nothing; set them up with a
+gateway key instead. `launch --profile <name>` lists models with the
+profile's token. `doctor --profile <name>` checks the files, the token's
+claims and expiry, and model access without printing the token. `logout
+--profile <name>` removes the profile and its cached tokens and leaves tool
+configuration in place.
 The browser opener, Azure CLI and local token helpers inherit the environment
 with `AIVEN_TOKEN` and `AIVEN_AI_GATEWAY_KEY` removed.
 
-`avn-aig token --profile <name> --gateway <origin>` prints the access token
-and a newline on stdout on success and prints nothing on stdout on failure.
-The token is served from the cache while it has more than 5 minutes left and
-refreshed otherwise. `--gateway` names the gateway the caller expects: the
-command prints nothing when the profile now signs in to another gateway, for
-example after `logout --profile` and a new login under the same name. A
-token with 4 minutes or less left is refused rather than printed, since
-tools reuse a token for 4 minutes; raise the access token lifetime at the
-identity provider if this happens. `--refresh` replaces a cached token that
-the gateway refused, even when it has not expired; passing
-`--refused-digest` with the refused token's SHA-256 hex digest lets
-concurrent or delayed retries share a single upstream refresh.
+Tools run `avn-aig token --profile <name> --gateway <origin>`, whose stdout
+is the access token and a newline on success and empty on failure. The
+token is served from the cache while it has more than 5 minutes left and
+refreshed otherwise. `--gateway` names the gateway the tool was set up for:
+the command prints nothing when the profile now signs in to another gateway,
+for example after `logout --profile` and a new login under the same name.
+Setup for that tool must then run again. A token with 4 minutes or less left
+is refused rather than printed, since Claude Code and Codex reuse a token
+for 4 minutes; raise the access token lifetime at the identity provider if
+this happens. `--refresh` replaces a cached token that the gateway refused,
+even when it has not expired; passing `--refused-digest` with the refused
+token's SHA-256 hex digest lets concurrent or delayed retries share a single
+upstream refresh.
 
 ### Headless and SSH Sign-in
 
@@ -601,6 +610,11 @@ session starts in.
 Setup writes `provider.aiven`, which both OpenCode v1 and v2 read, and removes
 `providers.aiven`, which v2 would read instead. Launch refuses a file that has
 `providers.aiven` until setup is rerun.
+
+OpenCode sign-in is not yet supported because it requires a future verified
+dynamic-bearer plugin hook; `setup opencode --idp` and `launch --profile
+<name> opencode` refuse cleanly without modifying files. Use a gateway key
+with OpenCode instead.
 
 ### Pi and OMP
 
