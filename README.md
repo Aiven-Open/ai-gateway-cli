@@ -149,6 +149,21 @@ or running with `--yes` refuses before probes or writes. A project
 when Aiven is reached through the launcher, since setup never writes project
 files; choosing Aiven as Claude Code's default is refused there.
 
+When the gateway marks any granted model with `billing_source: "provider"`,
+`setup` displays a provider-billing note after fetching the catalogue and
+labels those models `Billed by <Provider>` (such as `Billed by Anthropic`
+or `Billed by OpenAI`) in model pickers (`Choose models` and
+`Custom model…`) while omitting Aiven cost fields from Pi's configuration.
+Models with all-zero prices (such as `aiven-model`) or unrecognized
+`billing_source` values show no billing label, and `avn-aig models` output
+leaves out billing labels and prices. Authentication failures (HTTP `401`)
+prompt to replace your gateway key; `403` provider-credential refusals
+(`provider_credential_disabled`, `upstream_provider_auth_error`,
+`web_search_not_supported_with_provider_credential`) and `429` quota,
+budget (`budget_exceeded`) or rate-limit responses do not prompt for key
+replacement and report the gateway message (including terminal quota or
+budget exhaustion and bounded `Retry-After` delays).
+
 Keys are stored with mode `0600` at `~/.config/aiven/ai-gateway-key` for the
 default gateway (`https://ai.aiven.io`), and under
 `~/.config/aiven/ai-gateway-keys/` for custom origins. `setup` reuses a

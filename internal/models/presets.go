@@ -86,6 +86,7 @@ func Presets(ms []Model) []Preset {
 
 // FindPreset resolves id against ms, returning false when ms grants none of that preset's primary models.
 func FindPreset(ms []Model, id PresetID) (Preset, bool) {
+	ms = chatModels(ms)
 	switch id {
 	case PresetAnthropic:
 		own := claudeModels(ms)
@@ -175,6 +176,7 @@ func geminiMain(ms []Model) string {
 
 // OpenWeightOrFirst returns the first granted Open-weight model in preference order, else FirstAlias.
 func OpenWeightOrFirst(ms []Model) string {
+	ms = chatModels(ms)
 	if a := FirstGranted(ms, openWeightMainOrder...); a != "" {
 		return a
 	}
@@ -233,7 +235,7 @@ func claudeModels(ms []Model) []Model {
 func AnthropicTiers(ms []Model) Preset {
 	spelled := map[string]string{}
 	var own []Model
-	for _, m := range ms {
+	for _, m := range chatModels(ms) {
 		if lower := strings.ToLower(m.Alias); m.IsClaude() {
 			spelled[lower] = m.Alias
 			own = append(own, Model{Alias: lower})

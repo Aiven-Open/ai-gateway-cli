@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -319,6 +320,9 @@ func (s *setupSession) execute() int {
 	}
 	s.table = table
 	s.run.table = table
+	if note := providerBillingNote(table); note != "" {
+		s.p.ui.railNote(note)
+	}
 
 	// Step 3: Populate read-only baselines and live Beat 1 badges for every candidate.
 	s.inspectCandidates()
@@ -1056,18 +1060,52 @@ func maskKey(key string) string {
 	return prefix + "…" + key[len(key)-4:]
 }
 
-// fetchCatalogue lists the key's models, using a live spinner on styled terminals and durable announcement in plain mode.
+// errNoChatModels is a catalogue of only embedding, rerank or decision models, which no harness can
+// use. It matches gateway.ErrNoModels so key replacement and login hints treat both alike.
+var errNoChatModels error = noChatModelsError{}
+
+type noChatModelsError struct{}
+
+func (noChatModelsError) Error() string { return "key grants no chat models" }
+
+func (noChatModelsError) Is(target error) bool { return target == gateway.ErrNoModels }
+
+// chatCatalogue lists the key's models and refuses a catalogue without a chat-capable model.
+func chatCatalogue(ctx context.Context, gw gateway.Client, key string) ([]models.Model, error) {
+	table, err := gw.Models(ctx, key)
+	if err == nil && models.FirstAlias(table) == "" {
+		return nil, errNoChatModels
+	}
+	return table, err
+}
+
+// fetchCatalogue lists the key's models for a coding command, refusing a catalogue without a chat model.
 func fetchCatalogue(
 	ctx context.Context,
 	gw gateway.Client,
 	key string,
 	p presenter,
 ) ([]models.Model, error) {
+	return retrieveModels(p, func() ([]models.Model, error) { return chatCatalogue(ctx, gw, key) })
+}
+
+// listCatalogue lists every model the key grants, whatever its type, for the read-only models command.
+func listCatalogue(
+	ctx context.Context,
+	gw gateway.Client,
+	key string,
+	p presenter,
+) ([]models.Model, error) {
+	return retrieveModels(p, func() ([]models.Model, error) { return gw.Models(ctx, key) })
+}
+
+// retrieveModels runs list, using a live spinner on styled terminals and durable announcement in plain mode.
+func retrieveModels(p presenter, list func() ([]models.Model, error)) ([]models.Model, error) {
 	if p.ui.color {
 		var table []models.Model
 		err := p.ui.runWithProgress(p.ui.railPrefix(), "Retrieving available models…", func() error {
 			var e error
-			table, e = gw.Models(ctx, key)
+			table, e = list()
 			return e
 		})
 		if err != nil {
@@ -1077,7 +1115,7 @@ func fetchCatalogue(
 		return table, nil
 	}
 	p.begin("Retrieving available models")
-	table, err := gw.Models(ctx, key)
+	table, err := list()
 	if err != nil {
 		p.failed(gatewayCategory(err))
 		return nil, err
@@ -1086,7 +1124,8 @@ func fetchCatalogue(
 	return table, nil
 }
 
-// rejected classifies authentication only; schema/model refusals are request failures.
+// rejected classifies gateway key authentication (401) only; org policy, upstream auth, quota and
+// rate-limit errors must never trigger re-login or key replacement prompts.
 func rejected(err error) bool {
 	return errors.Is(err, gateway.ErrUnauthorized)
 }
@@ -1103,7 +1142,9 @@ func checkCandidate(
 	if err == nil {
 		return table, nil
 	}
-	if errors.Is(err, gateway.ErrNoModels) {
+	if errors.Is(err, errNoChatModels) {
+		p.ui.line(2, "That key grants no chat models; it is not used.")
+	} else if errors.Is(err, gateway.ErrNoModels) {
 		p.ui.line(2, "That key grants no models; it is not used.")
 	} else if rejected(err) {
 		p.ui.line(2, "The gateway refused that key; it is not used.")
@@ -1113,6 +1154,31 @@ func checkCandidate(
 	return nil, nil
 }
 
+// modelBillingDetail returns a terminal-safe billing label for m.
+func modelBillingDetail(m models.Model) string {
+	return safe(m.BillingLabel())
+}
+
+// providerBillingNote summarizes distinct provider-billed labels present in table, or "" when all
+// models use Aiven billing.
+func providerBillingNote(table []models.Model) string {
+	var labels []string
+	for _, m := range models.Sorted(table) {
+		if m.EffectiveBillingSource() != models.BillingSourceProvider {
+			continue
+		}
+		if lbl := modelBillingDetail(m); lbl != "" && !slices.Contains(labels, lbl) {
+			labels = append(labels, lbl)
+		}
+	}
+	if len(labels) == 0 {
+		return ""
+	}
+	slices.Sort(labels)
+	return "Provider billing: " + strings.Join(labels, ", ") +
+		" (usage is billed directly by the provider)."
+}
+
 // gatewayCategory names a failed request's cause without its details, which the error line that follows gives.
 func gatewayCategory(err error) string {
 	var unreachable *gateway.UnreachableError
@@ -1120,13 +1186,25 @@ func gatewayCategory(err error) string {
 	switch {
 	case errors.Is(err, gateway.ErrUnauthorized):
 		return "the gateway rejected the key"
+	case errors.Is(err, gateway.ErrProviderCredentialDisabled):
+		return "the organization's provider API key is paused"
+	case errors.Is(err, gateway.ErrUpstreamProviderAuth):
+		return "the upstream provider rejected the organization's credential"
+	case errors.Is(err, gateway.ErrUpstreamQuotaExceeded):
+		return "the upstream provider quota is exhausted"
+	case errors.Is(err, gateway.ErrBudgetExceeded):
+		return "the gateway budget is exceeded"
+	case errors.Is(err, errNoChatModels):
+		return "the key grants no chat models"
 	case errors.Is(err, gateway.ErrNoModels):
 		return "the key grants no models"
 	case errors.As(err, &unreachable) && unreachable.Timeout():
 		return "the gateway did not answer in time"
 	case errors.As(err, &unreachable):
 		return "the gateway could not be reached"
-	case errors.As(err, &he) && he.Status == 429:
+	case errors.As(err, &he) && he.Status == http.StatusTooManyRequests && he.RetryAfter > 0:
+		return fmt.Sprintf("the gateway is rate limiting requests (retry after %s)", he.RetryAfter)
+	case errors.As(err, &he) && he.Status == http.StatusTooManyRequests:
 		return "the gateway is rate limiting requests"
 	case errors.As(err, &he) && he.Status >= 500:
 		return "the gateway reported a server error"

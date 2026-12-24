@@ -54,6 +54,10 @@ func claudeMenu(
 	}
 	recommended := claude.RecommendedSelection(table)
 	main, _ := recommended.ResolveMain(table)
+	chatCount := 0
+	for _, g := range claudeModelGroups(table) {
+		chatCount += len(g.Models)
+	}
 	return title, append(
 		items,
 		modelMenuItem{
@@ -62,9 +66,20 @@ func claudeMenu(
 		},
 		modelMenuItem{custom: true, option: option{
 			label:  "Choose models",
-			detail: fmt.Sprintf("pick from %d granted models", len(table)),
+			detail: fmt.Sprintf("pick from %d granted models", chatCount),
 		}},
 	)
+}
+
+// claudeModelGroups are the chat-capable models Claude Code's Choose models picker offers, grouped by vendor.
+func claudeModelGroups(table []models.Model) []models.Group {
+	chat := make([]models.Model, 0, len(table))
+	for _, m := range table {
+		if !m.IsNonChat() {
+			chat = append(chat, m)
+		}
+	}
+	return models.Grouped(chat)
 }
 
 // ungrantedItems is the title and the first menu items for a configured model the key does not grant: Keep
@@ -229,7 +244,7 @@ func pickClaudeModels(
 ) ([]string, error) {
 	var aliases []string
 	var flat []models.Model
-	for _, g := range models.Grouped(table) {
+	for _, g := range claudeModelGroups(table) {
 		for _, m := range g.Models {
 			aliases, flat = append(aliases, m.Alias), append(flat, m)
 		}
@@ -313,7 +328,7 @@ func pickClaudeModelsPlain(
 	p.ui.line(2, "Choose models for Claude Code:")
 	p.ui.note(2, note)
 	p.ui.note(2, fmt.Sprintf(claudeAdHocNote, p.cmd))
-	printGroupedModels(p, models.Grouped(table))
+	printGroupedModels(p, claudeModelGroups(table))
 	if len(kept) > 0 {
 		p.ui.line(2, claudeKeptNote+safe(strings.Join(kept, ", ")))
 	}
@@ -363,11 +378,15 @@ func otherCount(table []models.Model, aliases []string) int {
 	return n
 }
 
-// modelDetail is a model's display name, when it differs from its id, and its vendor.
+// modelDetail leads with any billing label so 60/80-column inline pickers keep it visible,
+// followed by display name (when distinct from id) and vendor.
 func modelDetail(m models.Model) string {
 	detail := safe(m.Group())
 	if name := safe(m.DisplayName()); name != "" && name != safe(m.Alias) {
 		detail = name + " · " + detail
+	}
+	if billing := modelBillingDetail(m); billing != "" {
+		detail = billing + " · " + detail
 	}
 	return detail
 }
@@ -382,6 +401,9 @@ func printGroupedModels(p presenter, groups []models.Group) {
 			entry := fmt.Sprintf("%d) %s", n, safe(m.Alias))
 			if name := safe(m.DisplayName()); name != "" && name != safe(m.Alias) {
 				entry += " (" + name + ")"
+			}
+			if billing := modelBillingDetail(m); billing != "" {
+				entry += " — " + billing
 			}
 			p.ui.line(6, entry)
 		}
