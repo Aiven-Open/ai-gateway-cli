@@ -1995,3 +1995,49 @@ func TestSingleToolSetupWithoutPresetOffersRecommendedDefaults(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code's Choose models menu and picker count and offer only chat-capable models, matching claudePickChecks.
+func TestClaudeChooseModelsExcludesNonChatModels(t *testing.T) {
+	t.Parallel()
+	table := []models.Model{
+		{Alias: "claude-sonnet-5-5", Owner: "Anthropic", Type: new("chat")},
+		{Alias: "glm-5", Owner: "Z.ai", Type: new("")},
+		{Alias: "bge-reranker-v2", Owner: "BAAI", Type: new("rerank")},
+		{Alias: "qwen3-embedding-8b", Owner: "Alibaba", Type: new("embedding")},
+		{Alias: "clef-decision", Owner: "Aiven", Type: new("decision")},
+	}
+
+	_, items := claudeMenu("Models for Claude Code", config.Env{}, table, configuredModel{})
+	choose := items[len(items)-1]
+	if choose.option.label != "Choose models" || choose.option.detail != "pick from 2 granted models" {
+		t.Fatalf("Choose models item = %+v; want count 2", choose.option)
+	}
+
+	var offered []string
+	for _, g := range claudeModelGroups(table) {
+		for _, m := range g.Models {
+			offered = append(offered, m.Alias)
+		}
+	}
+	if !slices.Equal(offered, []string{"claude-sonnet-5-5", "glm-5"}) {
+		t.Errorf("claudeModelGroups offered %q; want [claude-sonnet-5-5 glm-5]", offered)
+	}
+
+	var stderr strings.Builder
+	deps := Deps{Prompter: &plainSetupPrompter{answers: []string{"1"}}, Stderr: &stderr}
+	picks, err := pickClaudeModelsPlain(
+		deps,
+		newPresenter(config.Env{}, deps, true),
+		table,
+		offered,
+		nil,
+	)
+	if err != nil || !slices.Equal(picks, []string{"claude-sonnet-5-5"}) {
+		t.Fatalf("pickClaudeModelsPlain() = %q, %v", picks, err)
+	}
+	for _, excluded := range []string{"bge-reranker-v2", "qwen3-embedding-8b", "clef-decision"} {
+		if strings.Contains(stderr.String(), excluded) {
+			t.Errorf("plain Choose models output offered non-chat model %q:\n%s", excluded, stderr.String())
+		}
+	}
+}

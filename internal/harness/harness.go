@@ -52,10 +52,10 @@ func (s ModelSelection) ResolveMain(table []models.Model) (string, error) {
 	return "", nil
 }
 
-// AliasFor returns the granted model alias for sel against table, falling back to SonnetOrFirst.
+// AliasFor returns the granted chat model alias for sel against table, falling back to SonnetOrFirst.
 func AliasFor(table []models.Model, sel ModelSelection) string {
 	if chosen, err := sel.ResolveMain(table); err == nil && chosen != "" {
-		if _, granted := models.Find(table, chosen); granted {
+		if _, granted := models.FindChat(table, chosen); granted {
 			return chosen
 		}
 	}

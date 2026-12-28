@@ -206,7 +206,8 @@ func launchTable(
 		if err != nil {
 			return fail(deps, err.Error())
 		}
-		if alias != "" {
+		// A preference saved before the catalogue typed its models may name one that cannot serve chat.
+		if _, ok := models.FindChat(table, alias); ok {
 			sel = harness.ModelSelection{Model: alias}
 		}
 	}
