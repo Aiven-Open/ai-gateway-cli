@@ -286,8 +286,8 @@ func TestHelpGoesToStdoutAndNamesThePlainMode(t *testing.T) {
 
 func TestCancellationStopsTheRemainingTools(t *testing.T) {
 	s := newSession(t, newGatewayDouble(t)).stdin(keyValid)
-	// Beat 1: all, Beat 2: Recommended defaults, Beat 3: launch-only, then EOF at Review.
-	p := &scriptedPrompter{answers: []string{"all", "", ""}}
+	// Beat 1: all, Hermes permission: y, Beat 2: Recommended defaults, Beat 3: launch-only, then EOF at Review.
+	p := &scriptedPrompter{answers: []string{"all", "y", "", ""}}
 	s.deps.Prompter = p
 	r := s.run("setup", "--key-stdin")
 	if r.code != 1 || !strings.Contains(r.stderr, "Setup cancelled\n") {

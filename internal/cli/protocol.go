@@ -187,6 +187,21 @@ func toolChecks(
 			protocol = models.Messages
 		}
 		return []probeKey{{protocol: protocol, model: model}}, nil
+	case "hermes":
+		model := cmp.Or(chosen, models.SonnetOrFirst(table))
+		var checks []probeKey
+		if model != "" {
+			checks = append(checks, probeKey{protocol: models.ChatCompletions, model: model})
+		}
+		// A resolved config that already starts on Aiven keeps its own default model, which the key must still grant as
+		// a chat model.
+		if alias := plan.RetainedModel; alias != "" && alias != model {
+			if _, granted := models.FindChat(table, alias); !granted {
+				return nil, notGranted(env.UserHome, plan.Files[0].Path, alias, table)
+			}
+			checks = append(checks, probeKey{protocol: models.ChatCompletions, model: alias})
+		}
+		return checks, nil
 	}
 	return nil, fmt.Errorf("unresolved configured protocols for %s", tool)
 }

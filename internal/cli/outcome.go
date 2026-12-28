@@ -21,6 +21,7 @@ var toolLabels = map[string]string{
 	"pi":       "Pi",
 	"opencode": "OpenCode",
 	"omp":      "OMP",
+	"hermes":   "Hermes",
 }
 
 func toolLabel(tool string) string {
@@ -88,6 +89,8 @@ type targetOutcome struct {
 	written []string
 	// note is kept on the outcome line whatever the status.
 	note string
+	// hermesUnselected records whether Hermes's inspected settings had no default provider.
+	hermesUnselected bool
 }
 
 // ready reports whether the harness can launch on what this run left: configured now or already.
@@ -230,6 +233,13 @@ func (r *setupRun) finish() int {
 				}
 			} else {
 				u.line(indent, "native default left as it was")
+				if o.tool == "hermes" && o.hermesUnselected {
+					u.line(
+						indent,
+						"Hermes has no default provider yet, so it may not chat: "+
+							"make Aiven the default, or run `hermes setup` first.",
+					)
+				}
 				if o.tool == "opencode" {
 					u.line(
 						indent,

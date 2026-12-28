@@ -17,6 +17,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -104,6 +105,8 @@ func launchCommand(ctx context.Context, args []string, env config.Env, deps Deps
 		return launchPi(ctx, native, env, deps, p)
 	case "opencode":
 		return launchOpencode(ctx, native, env, deps, p)
+	case "hermes":
+		return launchHermes(ctx, native, env, deps, p)
 	case "omp":
 		return launchOmp(ctx, native, env, deps, p)
 	}
@@ -173,6 +176,49 @@ func launchOmp(ctx context.Context, args []string, env config.Env, deps Deps, p 
 	return launchTable(ctx, "omp", args, env, deps, p, omp.Ready, omp.Launch)
 }
 
+// launchHermes checks a stored key before Hermes may run, inspects Hermes once to check its version and wiring, lists
+// the catalogue, and re-validates the active profile, config bytes and credential stores at handoff before exec.
+func launchHermes(ctx context.Context, args []string, env config.Env, deps Deps, p presenter) int {
+	// Reading Hermes's config may prepare its runtime, so a missing key fails before it runs.
+	key, code := storedLaunchKey(deps, env)
+	if code != 0 {
+		return code
+	}
+	inspected, err := hermes.Inspect(env.UserHome)
+	if err != nil {
+		return setupRequired(deps, "hermes", err)
+	}
+	if err := inspected.Ready(env.BaseURL); err != nil {
+		return setupRequired(deps, "hermes", err)
+	}
+	table, code := catalogueFor(ctx, key, env, deps, p)
+	if code != 0 {
+		return code
+	}
+	var sel harness.ModelSelection
+	alias, err := config.LoadModelPref(env.UserHome, env.BaseURL, "hermes")
+	if err != nil {
+		return fail(deps, err.Error())
+	}
+	// A preference saved before the catalogue typed its models may name one that cannot serve chat.
+	if _, ok := models.FindChat(table, alias); ok {
+		sel = harness.ModelSelection{Model: alias}
+	}
+	plan, err := inspected.Confirm(harness.Input{
+		Table:      table,
+		BaseURL:    env.BaseURL,
+		UserHome:   env.UserHome,
+		ConfigHome: env.ConfigHome,
+		Args:       args,
+		Selection:  sel,
+		Command:    deps.command(),
+	})
+	if err != nil {
+		return setupRequired(deps, "hermes", err)
+	}
+	return launch(plan, env, deps, p)
+}
+
 // launchTable launches a harness whose launch needs only the key, the table and pass-through args.
 func launchTable(
 	ctx context.Context,
@@ -196,12 +242,16 @@ func launchTable(
 			)
 		}
 	}
-	key, table, code := grantedModels(ctx, bin, env, deps, p)
+	key, code := storedLaunchKey(deps, env)
+	if code != 0 {
+		return code
+	}
+	table, code := catalogueFor(ctx, key, env, deps, p)
 	if code != 0 {
 		return code
 	}
 	var sel harness.ModelSelection
-	if bin == "pi" || bin == "opencode" || bin == "omp" || bin == "copilot" {
+	if isLauncherPrefTool(bin) {
 		alias, err := config.LoadModelPref(env.UserHome, env.BaseURL, bin)
 		if err != nil {
 			return fail(deps, err.Error())
@@ -251,17 +301,42 @@ func grantedModels(
 			return "", nil, fail(deps, err.Error())
 		}
 	}
-	key, err := storedKey(env)
-	if err != nil {
-		return "", nil, fail(deps, err.Error())
-	} else if key == "" {
-		return "", nil, fail(deps, "no key stored. Run: "+deps.command()+" login")
+	key, code := storedLaunchKey(deps, env)
+	if code != 0 {
+		return "", nil, code
 	}
-	table, err := fetchCatalogue(ctx, deps.gateway(env.BaseURL), key, p)
-	if err != nil {
-		return "", nil, failGateway(deps, err)
+	table, code := catalogueFor(ctx, key, env, deps, p)
+	if code != 0 {
+		return "", nil, code
 	}
 	return key, table, 0
+}
+
+// storedLaunchKey reads the stored key a launch needs; a nonzero code means the failure is already reported.
+func storedLaunchKey(deps Deps, env config.Env) (string, int) {
+	key, err := storedKey(env)
+	if err != nil {
+		return "", fail(deps, err.Error())
+	}
+	if key == "" {
+		return "", fail(deps, "no key stored. Run: "+deps.command()+" login")
+	}
+	return key, 0
+}
+
+// catalogueFor lists the key's models; a nonzero code means the failure is already reported.
+func catalogueFor(
+	ctx context.Context,
+	key string,
+	env config.Env,
+	deps Deps,
+	p presenter,
+) ([]models.Model, int) {
+	table, err := fetchCatalogue(ctx, deps.gateway(env.BaseURL), key, p)
+	if err != nil {
+		return nil, failGateway(deps, err)
+	}
+	return table, 0
 }
 
 // launch accepts only a session plan, making persistent writes an error at the execution boundary. No inference
