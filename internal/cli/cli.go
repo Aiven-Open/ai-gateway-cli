@@ -207,11 +207,21 @@ var helpCommands = []helpCommand{
 			"Claude Code takes Claude models plus up to five models from other vendors.",
 		},
 	},
-	{"launch", "[--plain] [harness] [--] [native args]", []string{
-		"Start one configured tool. Setup is required first; launch writes no",
-		"configuration. Without a harness, a terminal offers one installed tool.",
-		"Arguments after the harness (or after -- when picking) are forwarded literally.",
+	{"setup", "[harness] --idp --profile <name> [--project <uuid>] [-y|--yes] [--plain]", []string{
+		"The same with a sign-in profile instead of a key: tools run token for each",
+		"request and send the project as X-Aiven-Project. No key file is read or written.",
 	}},
+	{
+		"launch",
+		"[--plain] [--profile <name> [--project <uuid>]] [harness] [--] [native args]",
+		[]string{
+			"Start one configured tool. Setup is required first; launch writes no",
+			"configuration. Without a harness, a terminal offers one installed tool.",
+			"Arguments after the harness (or after -- when picking) are forwarded literally.",
+			"--profile lists models with that sign-in profile instead of the saved key.",
+			"--project selects that project instead of the profile's own, as setup does.",
+		},
+	},
 	{"login", "", []string{
 		"Check that a key can list models, then save it. Sends no test request and",
 		"configures no tool.",

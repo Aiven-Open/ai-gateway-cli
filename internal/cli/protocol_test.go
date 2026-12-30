@@ -305,10 +305,10 @@ func TestPiAndOmpConfigureModelProtocolsWithoutCompatibilityOverrides(t *testing
 				t.Errorf("generated provider compat: %v", provider)
 			}
 			if tool == "omp" {
-				if _, err := omp.Ready(s.fakeHome, g.URL); err != nil {
+				if _, err := omp.Ready(s.fakeHome, g.URL, nil); err != nil {
 					t.Fatal(err)
 				}
-			} else if _, err := pi.Ready(s.fakeHome, g.URL); err != nil {
+			} else if _, err := pi.Ready(s.fakeHome, g.URL, nil); err != nil {
 				t.Fatal(err)
 			}
 			first := entries[0].(map[string]any)
@@ -318,9 +318,9 @@ func TestPiAndOmpConfigureModelProtocolsWithoutCompatibilityOverrides(t *testing
 				writeFile(t, path, string(harness.JSON(cfg)))
 				var err error
 				if tool == "omp" {
-					_, err = omp.Ready(s.fakeHome, g.URL)
+					_, err = omp.Ready(s.fakeHome, g.URL, nil)
 				} else {
-					_, err = pi.Ready(s.fakeHome, g.URL)
+					_, err = pi.Ready(s.fakeHome, g.URL, nil)
 				}
 				if err == nil {
 					t.Errorf("Ready accepted incorrect model %s", field)

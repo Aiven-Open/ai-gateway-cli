@@ -281,14 +281,14 @@ func TestLaunchAddsTheDefaultModelOnlyWithoutNativeArgs(t *testing.T) {
 
 func TestReadyChecksEachModelsProtocolAndTheKeySource(t *testing.T) {
 	in := input(t)
-	if _, err := omp.Ready(in.UserHome, baseURL); err == nil {
+	if _, err := omp.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready before setup")
 	}
 	setUp(t, in)
-	if needsEnv, err := omp.Ready(in.UserHome, baseURL); err != nil || needsEnv {
+	if needsEnv, err := omp.Ready(in.UserHome, baseURL, nil); err != nil || needsEnv {
 		t.Errorf("Ready after setup = %v, %v", needsEnv, err)
 	}
-	if _, err := omp.Ready(in.UserHome, "https://other.example"); err == nil {
+	if _, err := omp.Ready(in.UserHome, "https://other.example", nil); err == nil {
 		t.Error("Ready for another gateway")
 	}
 	wired := agentPath(in.UserHome, "models.yml")
@@ -301,7 +301,7 @@ func TestReadyChecksEachModelsProtocolAndTheKeySource(t *testing.T) {
 		wired,
 		strings.ReplaceAll(string(data), creds.Rel(baseURL), creds.Rel(config.DefaultBaseURL)),
 	)
-	if _, err := omp.Ready(in.UserHome, baseURL); err == nil {
+	if _, err := omp.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready with another gateway's key helper")
 	}
 	write(t, wired, string(data))
@@ -310,7 +310,7 @@ func TestReadyChecksEachModelsProtocolAndTheKeySource(t *testing.T) {
 		"      - {id: glm, api: openai-completions, baseUrl: " + baseURL + "/v1}\n" +
 		"      - {id: claude-sonnet, api: anthropic-messages, baseUrl: " + baseURL + "}\n"
 	write(t, path, manual)
-	if needsEnv, err := omp.Ready(in.UserHome, baseURL); err != nil || !needsEnv {
+	if needsEnv, err := omp.Ready(in.UserHome, baseURL, nil); err != nil || !needsEnv {
 		t.Errorf("Ready with an environment key = %v, %v", needsEnv, err)
 	}
 	for name, data := range map[string]string{
@@ -322,13 +322,13 @@ func TestReadyChecksEachModelsProtocolAndTheKeySource(t *testing.T) {
 		"no models":                   "providers:\n  aiven: {apiKey: " + creds.EnvVar + ", auth: apiKey, models: []}\n",
 	} {
 		write(t, path, data)
-		if _, err := omp.Ready(in.UserHome, baseURL); err == nil {
+		if _, err := omp.Ready(in.UserHome, baseURL, nil); err == nil {
 			t.Errorf("Ready with %s", name)
 		}
 	}
 	write(t, path, manual)
 	write(t, agentPath(in.UserHome, "config.yml"), "modelRoles: [")
-	if _, err := omp.Ready(in.UserHome, baseURL); err == nil {
+	if _, err := omp.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready with an unreadable config.yml")
 	}
 }
@@ -338,12 +338,105 @@ func TestReadyAndLaunchRefuseAMissingHome(t *testing.T) {
 	in := input(t)
 	setUp(t, in)
 	t.Chdir(in.UserHome)
-	if _, err := omp.Ready("", baseURL); err == nil || !errors.Is(err, config.ErrNoHome) {
+	if _, err := omp.Ready("", baseURL, nil); err == nil || !errors.Is(err, config.ErrNoHome) {
 		t.Errorf("Ready without a home: %v", err)
 	}
 	in.UserHome = ""
 	if _, err := omp.Launch(in); err == nil || !errors.Is(err, config.ErrNoHome) {
 		t.Errorf("Launch without a home: %v", err)
+	}
+}
+
+const project = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+// signIn is a sign-in profile as setup --idp hands it on; the launcher path has a space, which the line quotes.
+func signIn(projectID string) *harness.IdP {
+	return &harness.IdP{
+		Profile: "work", ProjectID: projectID, Gateway: baseURL,
+		Command: filepath.Join(string(filepath.Separator), "opt", "my tools", "aiven-ai-gateway"),
+	}
+}
+
+// With a sign-in profile the provider runs the token command for the profile and sends the pinned project; a single
+// project profile sends no selector, and a key setup afterwards drops the selector with the rest of the provider.
+func TestSetupWithASignInProfileRunsTheTokenCommand(t *testing.T) {
+	t.Parallel()
+	for name, projectID := range map[string]string{"project pinned": project, "single project": ""} {
+		in := input(t)
+		in.IdP = signIn(projectID)
+		line, err := in.IdP.CommandLine(runtime.GOOS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := setUp(t, in)
+		if !plan.UsesIdP {
+			t.Errorf("%s: plan does not claim the sign-in", name)
+		}
+		aiven := aivenOf(t, plan.Files[0])
+		headers, _ := aiven["headers"].(map[string]any)
+		if aiven["apiKey"] != "!"+line || aiven["auth"] != "apiKey" ||
+			projectID != "" && !reflect.DeepEqual(headers, map[string]any{"X-Aiven-Project": projectID}) ||
+			projectID == "" && aiven["headers"] != nil {
+			t.Errorf("%s: aiven = %v", name, aiven)
+		}
+		f := plan.Files[0]
+		if !f.Reference("apikey", "!"+line) || !f.Reference("x-aiven-project", project) ||
+			f.Reference("apikey", omp.APIKey(baseURL)) {
+			t.Errorf("%s: the preview reference does not match the sign-in wiring", name)
+		}
+		if needsEnv, err := omp.Ready(in.UserHome, baseURL, in.IdP); err != nil || needsEnv {
+			t.Errorf("%s: Ready = %v, %v", name, needsEnv, err)
+		}
+		if _, err := omp.Ready(in.UserHome, baseURL, nil); err == nil {
+			t.Errorf("%s: a key launch accepted the token command", name)
+		}
+		other := *in.IdP
+		other.ProjectID = "1f8fad5b-d9cb-469f-a165-70867728950e"
+		if _, err := omp.Ready(
+			in.UserHome,
+			baseURL,
+			&other,
+		); err == nil ||
+			!strings.Contains(err.Error(), "selects project") {
+			t.Errorf("%s: Ready for another project: %v", name, err)
+		}
+		if launch, err := omp.Launch(in); err != nil || !launch.UsesIdP || launch.Env != nil {
+			t.Errorf("%s: launch %+v, %v", name, launch, err)
+		}
+		in.IdP = nil
+		if aiven := aivenOf(
+			t,
+			setUp(t, in).Files[0],
+		); aiven["headers"] != nil ||
+			aiven["apiKey"] != omp.APIKey(baseURL) {
+			t.Errorf("%s: key setup after sign-in: %v", name, aiven)
+		}
+	}
+}
+
+// OMP keeps API keys saved with /login in agent.db and may retry a refused request with one, so a key saved for the
+// aiven provider is reported, from the main file or its write-ahead log; a disabled key, a key for another provider
+// holding the same text and another kind of aiven credential are not. The fixtures are SQLite files with OMP's
+// auth_credentials schema, written by sqlite3.
+func TestStoredKeyFindsAnActiveAivenAPIKeyInAgentDB(t *testing.T) {
+	t.Parallel()
+	for fixture, want := range map[string]bool{
+		"active.db": true, "identity.db": true, "disabled.db": false, "others.db": false,
+	} {
+		data, err := os.ReadFile(filepath.Join("testdata", fixture))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{omp.AgentDB, omp.AgentDB + "-wal"} {
+			home := t.TempDir()
+			write(t, filepath.Join(home, filepath.FromSlash(name)), string(data))
+			if got, err := omp.StoredKey(home); err != nil || got != want {
+				t.Errorf("%s as %s: StoredKey = %v, %v; want %v", fixture, name, got, err, want)
+			}
+		}
+	}
+	if got, err := omp.StoredKey(t.TempDir()); err != nil || got {
+		t.Errorf("no agent.db: StoredKey = %v, %v", got, err)
 	}
 }
 

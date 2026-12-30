@@ -18,6 +18,7 @@ import (
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
+	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
@@ -50,6 +51,8 @@ type Input struct {
 	Args []string
 	// Selection overrides the model or preset chosen during setup; zero value preserves automatic defaults.
 	Selection harness.ModelSelection
+	// IdP, when set, is the sign-in profile Claude Code authenticates with instead of the gateway key file.
+	IdP *harness.IdP
 }
 
 // slots are the aliases chosen for each Claude model slot, before the `[1m]` suffix.
@@ -162,6 +165,44 @@ func running(s slots, model string, args []string) string {
 // gateway's key file. Claude Code caches its output for five minutes and runs it again after a 401 or 403.
 func APIKeyHelper(baseURL string) string { return creds.CommandLine(baseURL, runtime.GOOS) }
 
+// helperTTLVar is how long Claude Code reuses its key helper's output. The token command hands out a token with more
+// than 5 minutes left, so 4 minutes keeps Claude Code from sending an expired one; its default of 5 could.
+const (
+	helperTTLVar = "CLAUDE_CODE_API_KEY_HELPER_TTL_MS"
+	helperTTL    = "240000"
+)
+
+// keyHelper is the apiKeyHelper for the gateway at baseURL: the token command of signIn, or without one APIKeyHelper.
+func keyHelper(baseURL string, signIn *harness.IdP) (string, error) {
+	if signIn == nil {
+		return APIKeyHelper(baseURL), nil
+	}
+	return signIn.CommandLine(runtime.GOOS)
+}
+
+// credentialEnv are the env entries that follow the credential: the project selector, blank without one so a header
+// inherited from elsewhere sends nothing, and with a sign-in profile the helper's TTL.
+func credentialEnv(signIn *harness.IdP) map[string]string {
+	env := map[string]string{"ANTHROPIC_CUSTOM_HEADERS": ""}
+	if signIn != nil {
+		env[helperTTLVar] = helperTTL
+		if signIn.ProjectID != "" {
+			env["ANTHROPIC_CUSTOM_HEADERS"] = gateway.ProjectHeader + ": " + signIn.ProjectID
+		}
+	}
+	return env
+}
+
+// reference lets a setup preview show the sign-in wiring of a settings file: the token command, its TTL and the
+// project selector, none of which is a credential.
+func reference(helper string) func(field, value string) bool {
+	return func(field, value string) bool {
+		return harness.ProjectSelector(field, value) ||
+			field == "apikeyhelper" && value == helper ||
+			field == strings.ToLower(helperTTLVar) && value == helperTTL
+	}
+}
+
 // SettingsFile is the dedicated setup destination; claude --settings adds it to a session.
 const SettingsFile = ".claude/aiven.settings.json"
 
@@ -186,7 +227,7 @@ func Setup(in Input) (harness.Plan, error) {
 			return harness.Plan{}, err
 		}
 	}
-	var plan harness.Plan
+	plan := harness.Plan{UsesIdP: in.IdP != nil}
 	names := []string{SettingsFile}
 	if in.Default {
 		names = append(names, filepath.Join(".claude", "settings.json"))
@@ -264,7 +305,11 @@ func wire(in Input, path string, sibling map[string]any) (harness.File, map[stri
 		s.main = pinned(slots{}, sibling).main
 	}
 	main, ids := wiring(in.Table, s)
-	cfg["apiKeyHelper"] = APIKeyHelper(in.BaseURL)
+	helper, err := keyHelper(in.BaseURL, in.IdP)
+	if err != nil {
+		return harness.File{}, nil, err
+	}
+	cfg["apiKeyHelper"] = helper
 	if explicit {
 		cfg["model"] = main
 		if !in.Default && (layerSelectsModel(userSettings) || layerPinsTier(userSettings) ||
@@ -296,11 +341,15 @@ func wire(in Input, path string, sibling map[string]any) (harness.File, map[stri
 		"CLAUDE_CODE_USE_VERTEX":         "",
 		"CLAUDE_CODE_USE_FOUNDRY":        "",
 		"AWS_BEARER_TOKEN_BEDROCK":       "",
-		"ANTHROPIC_CUSTOM_HEADERS":       "",
 		discoveryVar:                     "1",
 	} {
 		env[k] = v
 	}
+	// A key's helper keeps Claude Code's default TTL; one a user set themselves stays.
+	if in.IdP == nil && env[helperTTLVar] == helperTTL {
+		delete(env, helperTTLVar)
+	}
+	maps.Copy(env, toAny(credentialEnv(in.IdP)))
 	if ids["CUSTOM"] != "" {
 		env["ANTHROPIC_CUSTOM_MODEL_OPTION"] = ids["CUSTOM"]
 	} else if explicit && !in.Default && layerHasCustomOption(userSettings) {
@@ -332,7 +381,20 @@ func wire(in Input, path string, sibling map[string]any) (harness.File, map[stri
 	if src == nil {
 		cfg = nil
 	}
-	return harness.File{Path: path, Data: data, Backup: true}, cfg, nil
+	f := harness.File{Path: path, Data: data, Backup: true}
+	if in.IdP != nil {
+		f.Reference = reference(helper)
+	}
+	return f, cfg, nil
+}
+
+// toAny is m as a JSON object's values.
+func toAny(m map[string]string) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 // current drops a `[1m]` from model when the catalogue window of the model it runs is under 1M: one kept from an
@@ -571,7 +633,12 @@ func grantedPin(t []models.Model, env map[string]any, key, fallback string) stri
 }
 
 // overlayJSON outranks native settings only for launcher-owned fields; it never holds the key.
-func overlayJSON(baseURL, main string, ids map[string]string, name, window string) []byte {
+func overlayJSON(
+	baseURL, main string,
+	ids map[string]string,
+	name, window string,
+	signIn *harness.IdP,
+) []byte {
 	env := map[string]string{
 		"ANTHROPIC_BASE_URL":             baseURL,
 		"ANTHROPIC_MODEL":                main,
@@ -586,9 +653,9 @@ func overlayJSON(baseURL, main string, ids map[string]string, name, window strin
 		"CLAUDE_CODE_USE_VERTEX":         "",
 		"CLAUDE_CODE_USE_FOUNDRY":        "",
 		"AWS_BEARER_TOKEN_BEDROCK":       "",
-		"ANTHROPIC_CUSTOM_HEADERS":       "",
 	}
 	maps.Copy(env, windowEnv(name, window))
+	maps.Copy(env, credentialEnv(signIn))
 	return harness.JSON(map[string]any{"model": main, "env": env})
 }
 
@@ -610,16 +677,22 @@ func withSuffix(t []models.Model, alias string) string {
 	return alias
 }
 
-// Ready accepts actual Aiven wiring in the dedicated or canonical user settings.
-func Ready(home, baseURL string) error {
-	_, err := configuredSettings(home, baseURL)
+// Ready accepts actual Aiven wiring in the dedicated or canonical user settings: the gateway and the key helper of the
+// credential, the token command of signIn or without one the key file's. Launch sets the rest of what follows the
+// credential itself, so a file from a key setup does not start a sign-in session, nor the reverse.
+func Ready(home, baseURL string, signIn *harness.IdP) error {
+	_, err := configuredSettings(home, baseURL, signIn)
 	return err
 }
 
-func configuredSettings(home, baseURL string) (map[string]any, error) {
+func configuredSettings(home, baseURL string, signIn *harness.IdP) (map[string]any, error) {
 	// An empty home would make the paths relative, naming the project's own .claude files.
 	if home == "" {
 		return nil, config.ErrNoHome
+	}
+	helper, err := keyHelper(baseURL, signIn)
+	if err != nil {
+		return nil, err
 	}
 	for _, name := range []string{SettingsFile, ".claude/settings.json"} {
 		cfg, err := harness.ReadObject(filepath.Join(home, name))
@@ -627,7 +700,7 @@ func configuredSettings(home, baseURL string) (map[string]any, error) {
 			return nil, err
 		}
 		env, _ := cfg["env"].(map[string]any)
-		if env["ANTHROPIC_BASE_URL"] == baseURL && cfg["apiKeyHelper"] == APIKeyHelper(baseURL) {
+		if env["ANTHROPIC_BASE_URL"] == baseURL && cfg["apiKeyHelper"] == helper {
 			return cfg, nil
 		}
 	}
@@ -637,7 +710,7 @@ func configuredSettings(home, baseURL string) (map[string]any, error) {
 // Launch passes only launcher-owned settings inline. Native user/project settings remain additive;
 // arbitrary extras in SettingsFile are retained by setup for direct native invocation.
 func Launch(in Input) (harness.Plan, error) {
-	cfg, err := configuredSettings(in.UserHome, in.BaseURL)
+	cfg, err := configuredSettings(in.UserHome, in.BaseURL, in.IdP)
 	if err != nil {
 		return harness.Plan{}, err
 	}
@@ -656,8 +729,11 @@ func Launch(in Input) (harness.Plan, error) {
 		"CLAUDE_CODE_USE_VERTEX=",
 		"CLAUDE_CODE_USE_FOUNDRY=",
 		"AWS_BEARER_TOKEN_BEDROCK=",
-		"ANTHROPIC_CUSTOM_HEADERS=",
+		"ANTHROPIC_CUSTOM_HEADERS=" + credentialEnv(in.IdP)["ANTHROPIC_CUSTOM_HEADERS"],
 		"ANTHROPIC_MODEL=" + main,
+	}
+	if in.IdP != nil {
+		child = append(child, helperTTLVar+"="+helperTTL)
 	}
 	w := windowEnv(name, window)
 	child = append(
@@ -671,7 +747,10 @@ func Launch(in Input) (harness.Plan, error) {
 	child = append(child, slot(in.Table, "ANTHROPIC_DEFAULT_FABLE_MODEL", s.fable, ids["FABLE"])...)
 	child = append(child, slot(in.Table, "ANTHROPIC_CUSTOM_MODEL_OPTION", s.custom, ids["CUSTOM"])...)
 	var inline map[string]any
-	if err := json.Unmarshal(overlayJSON(in.BaseURL, main, ids, name, window), &inline); err != nil {
+	if err := json.Unmarshal(
+		overlayJSON(in.BaseURL, main, ids, name, window, in.IdP),
+		&inline,
+	); err != nil {
 		return harness.Plan{}, err
 	}
 	// Setup turned gateway model discovery on; a file from an older setup lacks it until setup runs again.
@@ -679,15 +758,18 @@ func Launch(in Input) (harness.Plan, error) {
 		child = append(child, discoveryVar+"=1")
 		inline["env"].(map[string]any)[discoveryVar] = "1"
 	}
-	inline["apiKeyHelper"] = APIKeyHelper(in.BaseURL)
+	if inline["apiKeyHelper"], err = keyHelper(in.BaseURL, in.IdP); err != nil {
+		return harness.Plan{}, err
+	}
 	// One line, since cmd.exe cannot pass a newline to a batch file such as npm's claude.cmd.
 	settings, err := json.Marshal(inline)
 	if err != nil {
 		return harness.Plan{}, err
 	}
 	return harness.Plan{
-		Argv: append([]string{"claude", "--settings", string(settings)}, in.Args...),
-		Env:  child,
+		Argv:    append([]string{"claude", "--settings", string(settings)}, in.Args...),
+		Env:     child,
+		UsesIdP: in.IdP != nil,
 	}, nil
 }
 

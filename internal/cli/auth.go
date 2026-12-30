@@ -333,9 +333,8 @@ func loginIdP(ctx context.Context, o idpLogin, env config.Env, deps Deps) int {
 		),
 	)
 	p.ui.line(2, "Login checked model access only: no inference request was sent and no tool")
-	p.ui.line(2, "was configured. Inspect the profile or print a token with:")
-	p.ui.command(4, deps.command()+" doctor --profile "+o.profile)
-	p.ui.command(4, deps.command()+" token --profile "+o.profile)
+	p.ui.line(2, "was configured. Configure one to use this profile:")
+	p.ui.command(4, deps.command()+" setup <harness> --idp --profile "+o.profile)
 	stdoutPlain := deps.Term.NoVT || deps.Term.StdoutNoVT
 	chatModels, nonChatCount := splitChatModels(table)
 	if len(chatModels) == 0 {

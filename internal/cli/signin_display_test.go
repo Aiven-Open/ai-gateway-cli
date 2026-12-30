@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
@@ -284,6 +286,47 @@ func TestTOMLPreviewShowsTheCodexAuthCommand(t *testing.T) {
 			!strings.Contains(got, "'"+args[0]+"'") {
 			t.Errorf("%s preview hides the auth command:\n%s", f.Path, got)
 		}
+	}
+}
+
+// A Claude Code setup preview for a sign-in profile shows the token command, its TTL and the pinned project, none of
+// which is a credential, and still hides a key the user's own settings hold.
+func TestPreviewShowsTheClaudeSignInWiring(t *testing.T) {
+	t.Parallel()
+	in := claude.Input{
+		Table: []models.Model{
+			{Alias: "claude-sonnet"},
+		},
+		BaseURL:  "https://gateway.example",
+		UserHome: t.TempDir(),
+		IdP: &harness.IdP{
+			Profile:   "work",
+			ProjectID: shownProject,
+			Command:   "/opt/my tools/aiven-ai-gateway",
+			Gateway:   "https://gateway.example",
+		},
+	}
+	plan, err := claude.Setup(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper, err := in.IdP.CommandLine(runtime.GOOS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := plan.Files[0]
+	old, got := shown(f, []byte(`{"env":{"OTHER_API_KEY":"sk-user-own-secret-1"}}`), nil)
+	for _, want := range []string{
+		`"apiKeyHelper": ` + strconv.Quote(helper),
+		`"CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "240000"`,
+		`"ANTHROPIC_CUSTOM_HEADERS": "X-Aiven-Project: ` + shownProject + `"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("preview lacks %s:\n%s", want, got)
+		}
+	}
+	if strings.Contains(old+got, "sk-user-own-secret-1") {
+		t.Errorf("preview shows the user's key:\n%s\n%s", old, got)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/aiven-open/ai-gateway-cli/internal/config"
 	"github.com/aiven-open/ai-gateway-cli/internal/creds"
+	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
 )
@@ -20,6 +21,16 @@ import (
 // APIKey makes pi run the key helper of the gateway at baseURL: pi runs a value starting with ! through /bin/sh, or on
 // Windows through the bash WindowsShell finds, and uses its output.
 func APIKey(baseURL string) string { return "!sh -c '" + creds.Helper(baseURL, runtime.GOOS) + "'" }
+
+// apiKey is the provider's apiKey for the gateway at baseURL: with signIn, its token command, which pi runs the same way
+// as the key helper, and without one APIKey.
+func apiKey(baseURL string, signIn *harness.IdP) (string, error) {
+	if signIn == nil {
+		return APIKey(baseURL), nil
+	}
+	line, err := signIn.CommandLine(runtime.GOOS)
+	return "!" + line, err
+}
 
 type model struct {
 	ID            string   `json:"id"`
@@ -58,7 +69,9 @@ func SavedCredential(home string) error {
 }
 
 // Setup merges the aiven provider into the user's ~/.pi/agent/models.json, leaving the user's default in settings.json
-// alone unless in.Default asks to replace it. The provider reads the gateway's key file.
+// alone unless in.Default asks to replace it. The provider reads the gateway's key file, or with a sign-in profile runs
+// its token command and sends its pinned project. The provider is replaced whole, so a selector from an earlier setup
+// goes with it.
 func Setup(in harness.Input) (harness.Plan, error) {
 	if in.UserHome == "" {
 		return harness.Plan{}, config.ErrNoHome
@@ -100,12 +113,20 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		}
 		list = append(list, e)
 	}
-	providers["aiven"] = map[string]any{
+	key, err := apiKey(in.BaseURL, in.IdP)
+	if err != nil {
+		return harness.Plan{}, err
+	}
+	provider := map[string]any{
 		"baseUrl": in.BaseURL + "/v1",
 		"api":     "openai-completions",
-		"apiKey":  APIKey(in.BaseURL),
+		"apiKey":  key,
 		"models":  list,
 	}
+	if in.IdP != nil && in.IdP.ProjectID != "" {
+		provider["headers"] = map[string]any{gateway.ProjectHeader: in.IdP.ProjectID}
+	}
+	providers["aiven"] = provider
 	// Pi skips // comments and trailing commas in models.json but not block comments, and reads settings.json as plain
 	// JSON; it ignores a file it cannot parse, so what it would reject goes.
 	data, err := harness.Edit(path, harness.Strip(src, harness.BlockComments), cfg)
@@ -116,6 +137,9 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		return harness.Plan{}, err
 	}
 	files := []harness.File{{Path: path, Data: data, Backup: true, Models: true}}
+	if in.IdP != nil {
+		files[0].Reference = harness.CommandReference(key)
+	}
 	if in.Default {
 		settings["defaultProvider"], settings["defaultModel"] = "aiven", harness.AliasFor(
 			in.Table,
@@ -127,7 +151,7 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		}
 		files = append(files, harness.File{Path: settingsPath, Data: data, Backup: true})
 	}
-	return harness.Plan{Files: files}, nil
+	return harness.Plan{Files: files, UsesIdP: in.IdP != nil}, nil
 }
 
 func deref(f *float64) float64 {
@@ -172,13 +196,12 @@ func Launch(in harness.Input) (harness.Plan, error) {
 			)
 		}
 	}
-	return harness.Plan{
-		Argv: append([]string{"pi"}, args...),
-	}, nil
+	return harness.Plan{Argv: append([]string{"pi"}, args...), UsesIdP: in.IdP != nil}, nil
 }
 
-// Ready checks existing wiring and reports whether a manual provider needs the key in its environment.
-func Ready(home, baseURL string) (bool, error) {
+// Ready checks existing wiring and reports whether a manual provider needs the key in its environment. With signIn the
+// provider must run its token command and select its project, since pi reads both from the file.
+func Ready(home, baseURL string, signIn *harness.IdP) (bool, error) {
 	// An empty home would make the paths relative, naming files in the working directory.
 	if home == "" {
 		return false, config.ErrNoHome
@@ -194,8 +217,13 @@ func Ready(home, baseURL string) (bool, error) {
 	providers, _ := cfg["providers"].(map[string]any)
 	p, _ := providers["aiven"].(map[string]any)
 	list, _ := p["models"].([]any)
-	envKey := p["apiKey"] == "$"+creds.EnvVar || p["apiKey"] == "${"+creds.EnvVar+"}"
-	if p["apiKey"] != APIKey(baseURL) && !envKey || len(list) == 0 {
+	key, err := apiKey(baseURL, signIn)
+	if err != nil {
+		return false, err
+	}
+	envKey := signIn == nil &&
+		(p["apiKey"] == "$"+creds.EnvVar || p["apiKey"] == "${"+creds.EnvVar+"}")
+	if p["apiKey"] != key && !envKey || len(list) == 0 {
 		return false, fmt.Errorf("%s has no compatible Aiven provider", path)
 	}
 	for _, entry := range list {
@@ -212,6 +240,11 @@ func Ready(home, baseURL string) (bool, error) {
 		}
 		if id == "" || effectiveOrigin != origin || effectiveAPI != api {
 			return false, fmt.Errorf("%s has incompatible Aiven model wiring", path)
+		}
+	}
+	if signIn != nil {
+		if got := harness.HeaderValue(p["headers"], gateway.ProjectHeader); got != signIn.ProjectID {
+			return false, fmt.Errorf("%s selects project %q, not %q", path, got, signIn.ProjectID)
 		}
 	}
 	return envKey, nil
