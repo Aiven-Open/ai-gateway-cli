@@ -12,6 +12,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/aiven-open/ai-gateway-cli/internal/models"
+	"github.com/aiven-open/ai-gateway-cli/internal/redact"
 )
 
 // Terminal describes what each standard stream is attached to. The streams are detected separately: stdout can be a
@@ -202,7 +203,7 @@ func (u ui) block(text string) {
 		case strings.HasPrefix(line, "@@"):
 			code = cyan
 		}
-		u.printf("%s\n", u.paint(code, safe(line)))
+		u.printf("%s\n", u.paint(code, redact.SanitizeLine(line, "<redacted>")))
 	}
 }
 

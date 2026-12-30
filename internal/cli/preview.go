@@ -47,22 +47,27 @@ const (
 // so toggling direct invocation in Beat 3 selects a subset without ever failing with a mismatched write set. When the
 // native default cannot be prepared, the baseline covers the dedicated files only and nativeErr says why, so the
 // default prompt can withhold that choice.
-func prepareSnapshot(env config.Env, tool string) (plan harness.Plan, nativeErr, err error) {
-	return prepareSnapshotWith(env, setupTools[tool].prepare)
+func prepareSnapshot(
+	env config.Env,
+	tool string,
+	signIn *harness.IdP,
+) (plan harness.Plan, nativeErr, err error) {
+	return prepareSnapshotWith(env, setupTools[tool].prepare, signIn)
 }
 
 type prepareFunc func(
-	config.Env, []models.Model, bool, harness.ModelSelection,
+	config.Env, []models.Model, bool, harness.ModelSelection, *harness.IdP,
 ) (harness.Plan, error)
 
 func prepareSnapshotWith(
 	env config.Env,
 	prepare prepareFunc,
+	signIn *harness.IdP,
 ) (plan harness.Plan, nativeErr, err error) {
-	template, err := prepare(env, nil, true, harness.ModelSelection{})
+	template, err := prepare(env, nil, true, harness.ModelSelection{}, signIn)
 	if err != nil {
 		nativeErr = err
-		template, err = prepare(env, nil, false, harness.ModelSelection{})
+		template, err = prepare(env, nil, false, harness.ModelSelection{}, signIn)
 	}
 	if err != nil {
 		return harness.Plan{}, nil, err
@@ -107,7 +112,7 @@ func applySnapshot(
 	snapshot harness.Plan,
 	sel harness.ModelSelection,
 ) (harness.Plan, error) {
-	plan, err := setupTools[tool].prepare(env, table, asDefault, sel)
+	plan, err := setupTools[tool].prepare(env, table, asDefault, sel, nil)
 	if err != nil {
 		return harness.Plan{}, err
 	}

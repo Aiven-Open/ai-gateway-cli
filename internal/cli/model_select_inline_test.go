@@ -5,7 +5,6 @@ package cli
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -141,7 +140,7 @@ func TestInlinePatternYBadgesUserClaudeLayerResolvesInlineAndTogglesDirect(t *te
 	deps := inlineDeps(p, &stderr)
 	deps.HTTP = srv.Client()
 
-	code := Run(context.Background(), []string{"setup"}, env, deps)
+	code := Run(t.Context(), []string{"setup"}, env, deps)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
 	}
@@ -228,7 +227,7 @@ func TestInlineBackNavigationMemoizesProbesAndUsesInlineEnvKeyMenu(t *testing.T)
 	deps := inlineDeps(p, &stderr)
 	deps.HTTP = srv.Client()
 
-	code := Run(context.Background(), []string{"setup"}, env, deps)
+	code := Run(t.Context(), []string{"setup"}, env, deps)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
 	}
@@ -280,7 +279,7 @@ func TestInlineBeat1BadgesProjectLocalClaudeLayer(t *testing.T) {
 	deps := inlineDeps(p, &stderr)
 	deps.HTTP = srv.Client()
 
-	code := Run(context.Background(), []string{"setup"}, env, deps)
+	code := Run(t.Context(), []string{"setup"}, env, deps)
 	if code != 1 {
 		t.Fatalf("exit %d, want 1 on cancel", code)
 	}
@@ -358,7 +357,7 @@ func TestCustomizePerToolHubPicksOneToolThenDoneAndSupportsSequential(t *testing
 	deps := inlineDeps(p, &stderr)
 	deps.HTTP = srv.Client()
 
-	code := Run(context.Background(), []string{"setup"}, env, deps)
+	code := Run(t.Context(), []string{"setup"}, env, deps)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
 	}
@@ -861,7 +860,7 @@ func TestUnattendedSetupPreservesAndValidatesCanonicalUserEnvModel(t *testing.T)
 		deps.Stdin = strings.NewReader("sk-test-inline-valid\n")
 		deps.HTTP = srv.Client()
 		code := Run(
-			context.Background(),
+			t.Context(),
 			[]string{"setup", "claude", "--yes", "--key-stdin"},
 			env,
 			deps,
@@ -902,7 +901,7 @@ func TestUnattendedSetupPreservesAndValidatesCanonicalUserEnvModel(t *testing.T)
 		deps.Stdin = strings.NewReader("sk-test-inline-valid\n")
 		deps.HTTP = srv.Client()
 		code := Run(
-			context.Background(),
+			t.Context(),
 			[]string{"setup", "claude", "--yes", "--key-stdin"},
 			env,
 			deps,
@@ -962,7 +961,7 @@ func TestLauncherOnlyChoosingModelsTakesTiersFromCatalogue(t *testing.T) {
 	deps := inlineDeps(p, &stderr)
 	deps.HTTP = srv.Client()
 
-	code := Run(context.Background(), []string{"setup", "claude"}, env, deps)
+	code := Run(t.Context(), []string{"setup", "claude"}, env, deps)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
 	}
@@ -1020,7 +1019,7 @@ func TestBeat2RecommendedDefaultsShowsPersistedLauncherPreference(t *testing.T) 
 	deps := inlineDeps(p, &stderr)
 	deps.HTTP = srv.Client()
 
-	code := Run(context.Background(), []string{"setup"}, env, deps)
+	code := Run(t.Context(), []string{"setup"}, env, deps)
 	if code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
@@ -1055,7 +1054,7 @@ func TestBeat2RecommendedDefaultsShowsClaudePresetAliasWhenDistinctFromPi(t *tes
 	deps := inlineDeps(p, &stderr)
 	deps.HTTP = srv.Client()
 
-	if code := Run(context.Background(), []string{"setup"}, env, deps); code != 1 {
+	if code := Run(t.Context(), []string{"setup"}, env, deps); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	detail := p.asked[1].options[0].detail
@@ -1101,12 +1100,12 @@ func TestLauncherOnlyClaudeChoicesOverrideUserTierAndCustomPinsOnLaunch(t *testi
 		var stderr strings.Builder
 		deps := inlineDeps(p, &stderr)
 		deps.HTTP = srv.Client()
-		if code := Run(context.Background(), []string{"setup", "claude"}, env, deps); code != 0 {
+		if code := Run(t.Context(), []string{"setup", "claude"}, env, deps); code != 0 {
 			t.Fatalf("setup exit %d, stderr:\n%s", code, stderr.String())
 		}
 		runner := &inlineRunner{}
 		launchDeps := Deps{Stderr: &stderr, HTTP: srv.Client(), Runner: runner}
-		if code := Run(context.Background(), []string{"launch", "claude"}, env, launchDeps); code != 0 {
+		if code := Run(t.Context(), []string{"launch", "claude"}, env, launchDeps); code != 0 {
 			t.Fatalf("launch exit %d, stderr:\n%s", code, stderr.String())
 		}
 		if !slices.Contains(runner.lastEnv, "ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5") ||
@@ -1146,12 +1145,12 @@ func TestLauncherOnlyClaudeChoicesOverrideUserTierAndCustomPinsOnLaunch(t *testi
 			var stderr strings.Builder
 			deps := inlineDeps(p, &stderr)
 			deps.HTTP = srv.Client()
-			if code := Run(context.Background(), []string{"setup", "claude"}, env, deps); code != 0 {
+			if code := Run(t.Context(), []string{"setup", "claude"}, env, deps); code != 0 {
 				t.Fatalf("setup exit %d, stderr:\n%s", code, stderr.String())
 			}
 			runner := &inlineRunner{}
 			launchDeps := Deps{Stderr: &stderr, HTTP: srv.Client(), Runner: runner}
-			if code := Run(context.Background(), []string{"launch", "claude"}, env, launchDeps); code != 0 {
+			if code := Run(t.Context(), []string{"launch", "claude"}, env, launchDeps); code != 0 {
 				t.Fatalf("launch exit %d, stderr:\n%s", code, stderr.String())
 			}
 			if !slices.Contains(runner.lastEnv, "ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5") ||
@@ -1484,7 +1483,7 @@ func TestSetupChoosesModelsForClaudeCode(t *testing.T) {
 			settings: `{"model":"retired-model"}`,
 			answers:  []selectAnswer{{err: errCancelled}}, code: 1,
 			check: func(t *testing.T, _ string, asked []choice) {
-				want := []string{"Keep unchanged (refuse setup)", "Recommended defaults", "Choose models"}
+				want := []string{"Leave unchanged (cancel setup)", "Recommended defaults", "Choose models"}
 				if got := optionLabels(asked[0]); !slices.Equal(got, want) ||
 					!strings.Contains(asked[0].title, "(current retired-model is not granted)") {
 					t.Errorf("menu %q = %q, want %q", asked[0].title, got, want)
@@ -1808,7 +1807,7 @@ func TestModelShapedLikeKeyIsHiddenInSetupMessages(t *testing.T) {
 	newUI(&renderedRail, false, nil, true).railWarn(refusal)
 	for name, got := range map[string]string{
 		"warning":  projectOverrideWarning(env, "claude", c),
-		"note":     projectOverrideNote(env, "avn-aig", c),
+		"note":     projectOverrideNote(env, "avn-aig claude", c),
 		"refusal":  renderedFail.String(),
 		"railWarn": renderedRail.String(),
 	} {

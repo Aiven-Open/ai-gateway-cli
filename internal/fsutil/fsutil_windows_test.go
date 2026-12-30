@@ -58,6 +58,13 @@ func TestWriteAtomicSetsAndKeepsProtectedOwnerOnlyDACLOnWindows(t *testing.T) {
 	assertProtectedOwnerOnlyDACL(t, privatePath, sid)
 
 	d := openDir(t, dir)
+	lock, _, err := d.OpenLock("private.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+	assertProtectedOwnerOnlyDACL(t, filepath.Join(dir, "private.lock"), sid)
+
 	if err := d.Backup("private", "private.bak"); err != nil {
 		t.Fatal(err)
 	}

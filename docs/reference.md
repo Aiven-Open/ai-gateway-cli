@@ -331,9 +331,9 @@ with each run of characters other than `a`-`z`, `0`-`9`, `.` and `-`
 replaced by `-`, then the first 12 hex digits of the URL's SHA-256:
 `https://gw.example:8443` gets `https-gw.example-8443-` and its hash.
 
-`logout` removes the configured gateway's key file, leaving other gateways'
-key files and harness configuration. It does not revoke the server key or
-unset inherited environment variables.
+`logout` removes the configured gateway's key file and lists any saved
+sign-in profiles. Other gateways' key files, harness configuration, server
+keys and inherited environment variables stay in place.
 
 Each configured tool reads the key file of the gateway it was set up for, so
 a later login to another gateway changes no configured tool's key. Claude
@@ -374,6 +374,70 @@ redirected installations manually. OMP additionally refuses `OMP_PROFILE`,
 `HERMES_IGNORE_USER_CONFIG`, `HERMES_MANAGED`, `HERMES_TUI_GATEWAY_URL`
 and `HERMES_SAFE_MODE`.
 
+## Sign-in Profiles and the Token Command
+
+`login --idp --profile <name>` signs in with the company identity provider
+(`oidc-pkce` in a browser, `entra-az` through Azure CLI, or a local `exec`
+token helper), checks that the token lists models, then saves the profile in
+`~/.config/aiven/ai-gateway-auth.json` and its tokens in
+`~/.cache/aiven/ai-gateway-tokens`, both mode `0600`. `doctor --profile
+<name>` checks the files, the token's claims and expiry, and model access
+without printing the token. `logout --profile <name>` removes the profile
+and its cached tokens and leaves tool configuration in place.
+The browser opener, Azure CLI and local token helpers inherit the environment
+with `AIVEN_TOKEN` and `AIVEN_AI_GATEWAY_KEY` removed.
+
+`avn-aig token --profile <name> --gateway <origin>` prints the access token
+and a newline on stdout on success and prints nothing on stdout on failure.
+The token is served from the cache while it has more than 5 minutes left and
+refreshed otherwise. `--gateway` names the gateway the caller expects: the
+command prints nothing when the profile now signs in to another gateway, for
+example after `logout --profile` and a new login under the same name. A
+token with 4 minutes or less left is refused rather than printed, since
+tools reuse a token for 4 minutes; raise the access token lifetime at the
+identity provider if this happens. `--refresh` replaces a cached token that
+the gateway refused even when it is fresh.
+
+### Headless and SSH Sign-in
+
+On an SSH or headless host without a browser:
+
+- **Microsoft Entra ID:** use `--provider entra-az` so the launcher calls
+  Azure CLI (`az`).
+- **Browser PKCE over SSH:** `oidc-pkce` prints the authorization URL
+  without launching a browser. Forward the loopback port shown in its
+  `redirect_uri` with `ssh -L <port>:127.0.0.1:<port>` and open the URL in a
+  local browser.
+- **Other identity providers (`exec` profile):** add an `exec` profile by
+  hand to `~/.config/aiven/ai-gateway-auth.json` at mode `0600` (`chmod 600
+  ~/.config/aiven/ai-gateway-auth.json`). The file rejects unknown fields,
+  requires `version: 1`, `mode: "oidc"`, an HTTPS `base_url` origin,
+  `provider: "exec"`, and an absolute `exec.command` path (`args`,
+  `project_id`, and `organization_id` are optional):
+
+```json
+{
+  "version": 1,
+  "profiles": {
+    "work": {
+      "base_url": "https://ai.aiven.io",
+      "mode": "oidc",
+      "provider": "exec",
+      "exec": {
+        "command": "/usr/local/bin/my-token-helper",
+        "args": ["--audience", "aiven-ai-gateway"]
+      }
+    }
+  }
+}
+```
+
+The helper runs with no stdin (8 s timeout) and must print either a raw
+compact JWT containing an `exp` claim or a JSON object
+`{"access_token": "<jwt>", "expires_in": 3600}` on stdout. Validate the
+profile and cache its initial token with `avn-aig login --idp --profile
+work`.
+
 ## Diff Previews, Redaction and File Replacement
 
 Setup shows what it will configure before writing, and its table says that a previous version is kept beside each changed file; `Show
@@ -382,8 +446,10 @@ credentials. Redaction goes by field name: it masks the values of fields
 named like a key, token, secret, password, credential, bearer, auth, cookie
 or session, except the number in a token count such as `max_tokens` or `CLAUDE_CODE_MAX_CONTEXT_TOKENS`,
 comments that mention one, URL user info and key-shaped strings.
-A credential under another name, under an escaped JSON field name, or in a
-TOML table whose header alone names a credential (`[auth]`), is shown.
+The preview masks values under TOML headers named like credentials, such as
+`[auth]`, through the next table header. It keeps recognised references such
+as generated helper commands and project selectors where the file allows them.
+Credentials under unrelated field names or escaped JSON field names can still appear.
 
 Each changed existing file gets an exclusively created timestamped backup,
 such as `models.json.aiven-20261028T120000Z.bak`; collisions receive a

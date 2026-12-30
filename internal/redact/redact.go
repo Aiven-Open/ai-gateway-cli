@@ -66,8 +66,15 @@ const Token = `(?-i:AVNS_[A-Za-z0-9._-]+|\bsk-[A-Za-z0-9._-]{8,}|\bghp_[A-Za-z0-
 var (
 	// dotted is a run of base64url text and dots, within which JWS looks for a compact JWS or JWE.
 	dotted = regexp.MustCompile(`[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)+`)
+	// compactJWS is the alphabet of a compact JWS. base64 decoding skips line breaks, so it is checked first.
+	compactJWS = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`)
 	// csi is an ECMA-48 control sequence, such as a terminal color: ESC [, parameter and intermediate bytes, a final byte.
-	csi = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+	csi            = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+	tokenRe        = regexp.MustCompile(Token)
+	credentialText = regexp.MustCompile(
+		`(?i)(\b(?:bearer|aivenv1)\s+)\S+|` + Token + `|(["']?` + Name +
+			`["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|(?:(?:bearer|aivenv1)\s+)?[^\s,;}]+)`,
+	)
 )
 
 // JWS replaces with mask every compact JWS or JWE in s: base64url parts joined by dots whose first part decodes to a
@@ -90,15 +97,62 @@ func JWS(s string, mask func(string) string) string {
 	})
 }
 
+// JWSShaped reports whether s is exactly one compact JWT as the gateway accepts one: three nonempty base64url parts,
+// the protected header and the claims each a JSON object, then the signature.
+func JWSShaped(s string) bool {
+	parts := strings.Split(s, ".")
+	if !compactJWS.MatchString(s) || !header(parts[0]) || !header(parts[1]) {
+		return false
+	}
+	_, err := base64.RawURLEncoding.DecodeString(parts[2])
+	return err == nil
+}
+
 // StripCSI removes terminal control sequences from s. Run before JWS on text a program wrote: removing only the ESC
 // would leave a color's parameters joined to the token's first part, which then no longer decodes as a header.
 func StripCSI(s string) string { return csi.ReplaceAllString(s, "") }
 
 // Display normalizes s for terminal display by removing CSI sequences, control characters,
 // bidirectional overrides and invalid UTF-8 bytes.
-func Display(s string) string {
+func Display(s string) string { return normalize(s, false) }
+
+// DisplayLine is Display while keeping horizontal tabs, for indented lines such as config diffs.
+func DisplayLine(s string) string { return normalize(s, true) }
+
+// MaskTokens replaces every compact JWS/JWE and every Token-shaped credential in s using mask.
+func MaskTokens(s string, mask func(string) string) string {
+	s = JWS(s, mask)
+	return tokenRe.ReplaceAllStringFunc(s, mask)
+}
+
+// MaskCredentialText masks credential values in error text, including opaque values after an auth scheme
+// or in a credential-named field. The scheme or field name stays. Normalize the text before calling it.
+func MaskCredentialText(s, replacement string) string {
+	s = JWS(s, func(string) string { return replacement })
+	return credentialText.ReplaceAllStringFunc(s, func(match string) string {
+		parts := credentialText.FindStringSubmatch(match)
+		return parts[1] + parts[2] + replacement
+	})
+}
+
+// Sanitize normalizes s for terminal display (stripping CSI sequences, control characters,
+// bidirectional overrides and invalid UTF-8) before masking every compact JWS/JWE and
+// Token-shaped credential with replacement.
+func Sanitize(s, replacement string) string {
+	return MaskTokens(Display(s), func(string) string { return replacement })
+}
+
+// SanitizeLine is Sanitize while keeping horizontal tabs, for indented lines such as config diffs.
+func SanitizeLine(s, replacement string) string {
+	return MaskTokens(DisplayLine(s), func(string) string { return replacement })
+}
+
+func normalize(s string, keepTabs bool) string {
 	clean := true
 	for _, r := range s {
+		if keepTabs && r == '\t' {
+			continue
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == utf8.RuneError {
 			clean = false
 			break
@@ -110,7 +164,7 @@ func Display(s string) string {
 	// Strip non-ESC control chars, bidi overrides and invalid UTF-8 first so an embedded control
 	// byte cannot split a CSI sequence, then strip CSI sequences whole and drop any leftover ESC.
 	s = strings.Map(func(r rune) rune {
-		if r == '\x1b' {
+		if r == '\x1b' || (keepTabs && r == '\t') {
 			return r
 		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == utf8.RuneError {
@@ -124,7 +178,7 @@ func Display(s string) string {
 	return s
 }
 
-// header reports whether p is base64url of a JSON object, as a JOSE protected header is.
+// header reports whether p is base64url of a JSON object, as a JOSE protected header and a JWT claims set are.
 func header(p string) bool {
 	if len(p) < 3 {
 		return false
