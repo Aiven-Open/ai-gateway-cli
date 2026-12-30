@@ -13,6 +13,17 @@ import (
 // DefaultBaseURL is the production gateway.
 const DefaultBaseURL = "https://ai.aiven.io"
 
+const baseURLVar = "AIVEN_AI_GATEWAY_BASE_URL"
+
+const (
+	// DefaultAPIURL is the production Aiven API, which manages organizations rather than serving models.
+	DefaultAPIURL = "https://api.aiven.io"
+	// APIURLVar overrides DefaultAPIURL, as it does for other Aiven clients.
+	APIURLVar = "AIVEN_WEB_URL"
+	// TokenVar holds an Aiven API token.
+	TokenVar = "AIVEN_TOKEN"
+)
+
 // Env is the launcher's configuration.
 type Env struct {
 	// BaseURL is the gateway origin, normalised by Load: lowercase scheme and host, no trailing slash.
@@ -36,7 +47,7 @@ func Load(environ []string) (Env, error) {
 	var home string
 	for _, kv := range environ {
 		name, v, _ := strings.Cut(kv, "=")
-		if SameVar(name, "AIVEN_AI_GATEWAY_BASE_URL") && v != "" {
+		if SameVar(name, baseURLVar) && v != "" {
 			env.BaseURL = v
 		}
 		if SameVar(name, HomeVar) {
@@ -47,7 +58,7 @@ func Load(environ []string) (Env, error) {
 		}
 	}
 	env.UserHome = home
-	base, err := normaliseBaseURL(env.BaseURL)
+	base, err := normaliseOrigin(baseURLVar, env.BaseURL)
 	if err != nil {
 		return Env{}, err
 	}
@@ -55,24 +66,43 @@ func Load(environ []string) (Env, error) {
 	return env, nil
 }
 
-// normaliseBaseURL accepts only an HTTPS origin, so every endpoint appends its own path to one canonical value.
-func normaliseBaseURL(raw string) (string, error) {
+// APIOrigin is the Aiven API origin from APIURLVar, else DefaultAPIURL, normalised as Load normalises the gateway's.
+// Only the commands that call the Aiven API read it, so a value set for another client breaks no other command.
+func APIOrigin(environ []string) (string, error) {
+	raw := DefaultAPIURL
+	if v := Lookup(environ, APIURLVar); v != "" {
+		raw = v
+	}
+	return normaliseOrigin(APIURLVar, raw)
+}
+
+// Lookup returns the last value of name in environ, or "" when it is unset.
+func Lookup(environ []string, name string) string {
+	value := ""
+	for _, kv := range environ {
+		if n, v, _ := strings.Cut(kv, "="); SameVar(n, name) {
+			value = v
+		}
+	}
+	return value
+}
+
+// normaliseOrigin accepts only an HTTPS origin, so every endpoint appends its own path to one canonical value. name is
+// the variable raw came from; the error names it but never repeats raw, which may hold credentials.
+func normaliseOrigin(name, raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err == nil && u.Scheme == "http" {
 		return "", fmt.Errorf(
-			"invalid AIVEN_AI_GATEWAY_BASE_URL: HTTPS is required because HTTP exposes bearer credentials",
+			"invalid %s: HTTPS is required because HTTP exposes bearer credentials",
+			name,
 		)
 	}
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", fmt.Errorf(
-			"invalid AIVEN_AI_GATEWAY_BASE_URL: want an HTTPS origin with a host and optional port",
-		)
+		return "", fmt.Errorf("invalid %s: want an HTTPS origin with a host and optional port", name)
 	}
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		(u.Path != "" && u.Path != "/") {
-		return "", fmt.Errorf(
-			"invalid AIVEN_AI_GATEWAY_BASE_URL: no credentials, path, query or fragment allowed",
-		)
+		return "", fmt.Errorf("invalid %s: no credentials, path, query or fragment allowed", name)
 	}
 	// A default port names the same gateway, which must keep one key file.
 	host := u.Host

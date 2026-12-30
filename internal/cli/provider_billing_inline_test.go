@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/aiven-open/ai-gateway-cli/internal/aivenapi"
+	"github.com/aiven-open/ai-gateway-cli/internal/gateway"
 )
 
 func TestInlineModelPickerSurfacesBillingLabels(t *testing.T) {
@@ -203,4 +207,114 @@ func TestInlineNavigationDoesNotReplayTerminalQuotaFailure(t *testing.T) {
 	if got := retryPosts.Load(); got != 2 {
 		t.Errorf("transient 429 posts = %d, want 2", got)
 	}
+}
+
+func TestResumeCredentialHintMatchesParserAndBinaryName(t *testing.T) {
+	t.Parallel()
+	const (
+		customBin = "my-aig"
+		credID    = "aigc01ab23cd45e"
+	)
+	checkHint := func(t *testing.T, rendered, wantCmd, wantOrg, wantCred string, wantProv aivenapi.Provider) {
+		t.Helper()
+		const marker = "Resume it in Aiven Console or run: "
+		_, after, ok := strings.Cut(rendered, marker)
+		if !ok {
+			t.Fatalf("missing hint marker in %q", rendered)
+		}
+		if cut, _, found := strings.Cut(after, " (if paused)"); found {
+			after = cut
+		}
+		after = strings.TrimSpace(after)
+		if after != wantCmd {
+			t.Fatalf("hint command = %q, want %q", after, wantCmd)
+		}
+		prefix := customBin + " " + providerCredentialsCommand + " "
+		argLine, ok := strings.CutPrefix(after, prefix)
+		if !ok {
+			t.Fatalf("hint command %q does not start with %q", after, prefix)
+		}
+		fields := strings.Fields(argLine)
+		for i, f := range fields {
+			switch f {
+			case "<organization-id>":
+				fields[i] = "org1a2b3c"
+			case "<provider>":
+				fields[i] = "openai"
+			}
+		}
+		parsed, err := parseProviderCredentials(fields, customBin)
+		if err != nil {
+			t.Fatalf("parseProviderCredentials(%q) failed: %v", fields, err)
+		}
+		if parsed.sub != "resume" || parsed.org != wantOrg ||
+			parsed.credentialID != wantCred || parsed.provider != wantProv {
+			t.Errorf("parsed = %+v, want sub=resume org=%q cred=%q provider=%q",
+				parsed, wantOrg, wantCred, wantProv)
+		}
+	}
+
+	t.Run("gateway unknown selectors use placeholders", func(t *testing.T) {
+		t.Parallel()
+		got := gatewayErrorText(customBin, gateway.ErrProviderCredentialDisabled)
+		checkHint(
+			t,
+			got,
+			customBin+" provider-credentials resume --org <organization-id> --provider <provider>",
+			"org1a2b3c",
+			"",
+			aivenapi.OpenAI,
+		)
+	})
+
+	t.Run("gateway with known org preserves org", func(t *testing.T) {
+		t.Parallel()
+		got := gatewayErrorTextFor(customBin, "org999", gateway.ErrProviderCredentialDisabled)
+		checkHint(
+			t,
+			got,
+			customBin+" provider-credentials resume --org org999 --provider <provider>",
+			"org999",
+			"",
+			aivenapi.OpenAI,
+		)
+	})
+
+	t.Run("failAPI stored test 409 conflict includes resume and list hints", func(t *testing.T) {
+		t.Parallel()
+		var errb bytes.Buffer
+		deps := Deps{Stderr: &errb, Command: customBin}
+		code := failAPI(
+			deps,
+			providerCredentialsOptions{
+				sub:          "test",
+				stored:       true,
+				org:          "org42",
+				provider:     aivenapi.OpenAI,
+				credentialID: credID,
+			},
+			&aivenapi.HTTPError{
+				Status:  http.StatusConflict,
+				Code:    aivenapi.CodeConflict,
+				Message: "Provider credential is paused or no longer active",
+			},
+		)
+		if code != 1 {
+			t.Fatalf("failAPI exit = %d, want 1", code)
+		}
+		checkHint(
+			t,
+			errb.String(),
+			customBin+" provider-credentials resume --org org42 --credential-id "+credID,
+			"org42",
+			credID,
+			"",
+		)
+		if !strings.Contains(
+			errb.String(),
+			customBin+" provider-credentials list --org org42",
+		) {
+			t.Errorf("missing list hint in %q", errb.String())
+		}
+	})
 }
