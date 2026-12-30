@@ -87,7 +87,7 @@ func (s *setupSession) authorizeHermes(t *setupTarget, allowSkip bool) error {
 	}
 	t.hermes = inspected
 	t.out.hermesUnselected = inspected.Unselected()
-	snapshot, nativeErr, err := prepareSnapshotWith(s.env, t.prepare)
+	snapshot, nativeErr, err := prepareSnapshotWith(s.env, t.prepare, s.signIn)
 	if err != nil {
 		t.preflightErr = err
 		t.badge = "! config error"

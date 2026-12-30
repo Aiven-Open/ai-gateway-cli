@@ -20,8 +20,9 @@ const (
 	claudeLimitNote = "Claude models are always available. " +
 		"Add up to five models from other vendors."
 	// Claude Code's model picker lists only configured models but sends any other id. The launcher passes Aiven's
-	// settings itself, so the command works whether or not Aiven is Claude Code's default; %s is the launcher.
-	claudeAdHocNote   = "Other granted models still work with %s claude --model <id>."
+	// settings itself, so the command works whether or not Aiven is Claude Code's default; %s is the launch command
+	// for Claude Code under the active credential mode.
+	claudeAdHocNote   = "Other granted models still work with %s --model <id>."
 	claudeLimitStatus = "Up to %[2]d models from other vendors, %[1]d chosen. " +
 		"Claude models do not count."
 	claudeLimitRefusal = "Five models from other vendors are already chosen. Clear one to add another."
@@ -97,7 +98,7 @@ func ungrantedItems(
 	items := []modelMenuItem{{
 		refuse: true,
 		option: option{
-			label:  "Keep unchanged (refuse setup)",
+			label:  "Leave unchanged (cancel setup)",
 			detail: "leave " + safe(shortHomePath(env.UserHome, existing.file)) + " as it is",
 		},
 	}}
@@ -256,7 +257,7 @@ func pickClaudeModels(
 		return pickClaudeModelsPlain(deps, p, table, aliases, kept)
 	}
 	c := claudeModelChoice(p, table, flat, aliases, kept)
-	p.ui.railNote(fmt.Sprintf(claudeAdHocNote, p.cmd))
+	p.ui.railNote(fmt.Sprintf(claudeAdHocNote, p.launchCmd("claude")))
 	for {
 		indexes, err := p.inline.Select(c)
 		if err != nil {
@@ -327,7 +328,7 @@ func pickClaudeModelsPlain(
 	}
 	p.ui.line(2, "Choose models for Claude Code:")
 	p.ui.note(2, note)
-	p.ui.note(2, fmt.Sprintf(claudeAdHocNote, p.cmd))
+	p.ui.note(2, fmt.Sprintf(claudeAdHocNote, p.launchCmd("claude")))
 	printGroupedModels(p, claudeModelGroups(table))
 	if len(kept) > 0 {
 		p.ui.line(2, claudeKeptNote+safe(strings.Join(kept, ", ")))

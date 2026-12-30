@@ -747,7 +747,7 @@ func preparePlanForTest(
 	tool string,
 	asDefault bool,
 ) (harness.Plan, error) {
-	snap, _, err := prepareSnapshot(env, tool)
+	snap, _, err := prepareSnapshot(env, tool, nil)
 	if err != nil {
 		return harness.Plan{}, err
 	}

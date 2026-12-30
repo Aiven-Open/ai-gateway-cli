@@ -34,6 +34,8 @@ type Deps struct {
 	WriteFile func(path string, data []byte, perm os.FileMode) error
 	// Remove deletes the key file; nil means os.Remove.
 	Remove func(path string) error
+	// OpenURL shows a sign-in page in the system browser without waiting for it; nil means the OS opener.
+	OpenURL func(url string) error
 	// Build is the release metadata `--version` prints.
 	Build Build
 	// Command is how the user invoked the launcher, as CommandName gives it; empty means the long name.
@@ -96,6 +98,13 @@ func (d Deps) writeIn(
 		return err
 	}
 	return d.WriteFile(filepath.Join(dir.Path, name), data, perm)
+}
+
+func (d Deps) openURL(url string, environ []string) error {
+	if d.OpenURL != nil {
+		return d.OpenURL(url)
+	}
+	return openBrowser(url, environ)
 }
 
 func (d Deps) remove(path string) error {

@@ -58,7 +58,7 @@ func pickToolsBeat1(
 			theme:    &p.ui.th,
 		}
 		for _, t := range candidates {
-			picked := true
+			picked := t.preflightErr == nil
 			if prevPicked != nil {
 				picked = prevPicked[t.out.tool]
 			}
