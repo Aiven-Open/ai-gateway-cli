@@ -15,6 +15,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -54,7 +55,7 @@ var launcherForms = func() []*regexp.Regexp {
 	var forms []*regexp.Regexp
 	helpers := []string{
 		pi.APIKey(origin), omp.APIKey(origin), opencode.APIKey(origin),
-		copilot.APIKey(origin), claude.APIKeyHelper(origin), args[len(args)-1],
+		copilot.APIKey(origin), hermes.APIKey(origin), claude.APIKeyHelper(origin), args[len(args)-1],
 	}
 	for _, v := range helpers {
 		quoted := strings.ReplaceAll(

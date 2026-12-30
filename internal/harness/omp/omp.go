@@ -52,7 +52,7 @@ func Setup(in harness.Input) (harness.Plan, error) {
 			}
 		}
 	}
-	if _, err := readConfig(configPath); err != nil {
+	if _, _, err := harness.ReadYAML(configPath); err != nil {
 		return harness.Plan{}, err
 	}
 	var list []map[string]any
@@ -76,7 +76,11 @@ func Setup(in harness.Input) (harness.Plan, error) {
 		}
 		list = append(list, entry)
 	}
-	data, err := mergeConfig(modelPath, "providers", "aiven", map[string]any{
+	src, _, err := harness.ReadYAML(modelPath)
+	if err != nil {
+		return harness.Plan{}, err
+	}
+	data, err := harness.MergeYAML(modelPath, src, "providers", "aiven", map[string]any{
 		"baseUrl": in.BaseURL + "/v1", "apiKey": APIKey(in.BaseURL), "auth": "apiKey", "models": list,
 	})
 	if err != nil {
@@ -87,7 +91,17 @@ func Setup(in harness.Input) (harness.Plan, error) {
 	}
 	files := []harness.File{{Path: modelPath, Data: data, Backup: true, Models: true}}
 	if in.Default {
-		data, err = mergeConfig(configPath, "modelRoles", "default", ModelFor(in.Table, in.Selection))
+		src, _, err := harness.ReadYAML(configPath)
+		if err != nil {
+			return harness.Plan{}, err
+		}
+		data, err = harness.MergeYAML(
+			configPath,
+			src,
+			"modelRoles",
+			"default",
+			ModelFor(in.Table, in.Selection),
+		)
 		if err != nil {
 			return harness.Plan{}, err
 		}
@@ -136,7 +150,7 @@ func provider(home string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := readConfig(path)
+	_, cfg, err := harness.ReadYAML(path)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +169,7 @@ func Ready(home, baseURL string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if _, err := readConfig(configPath); err != nil {
+	if _, _, err := harness.ReadYAML(configPath); err != nil {
 		return false, err
 	}
 	p, err := provider(home)

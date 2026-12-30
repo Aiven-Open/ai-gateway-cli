@@ -29,6 +29,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -418,6 +419,8 @@ func (s *session) configured(tool string) *session {
 		plan, err = opencode.Setup(in)
 	case "omp":
 		plan, err = omp.Setup(in)
+	case "hermes":
+		plan, err = hermes.Setup(in)
 	default:
 		s.t.Fatalf("no setup for %s", tool)
 	}

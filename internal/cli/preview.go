@@ -48,10 +48,21 @@ const (
 // native default cannot be prepared, the baseline covers the dedicated files only and nativeErr says why, so the
 // default prompt can withhold that choice.
 func prepareSnapshot(env config.Env, tool string) (plan harness.Plan, nativeErr, err error) {
-	template, err := setupTools[tool].prepare(env, nil, true, harness.ModelSelection{})
+	return prepareSnapshotWith(env, setupTools[tool].prepare)
+}
+
+type prepareFunc func(
+	config.Env, []models.Model, bool, harness.ModelSelection,
+) (harness.Plan, error)
+
+func prepareSnapshotWith(
+	env config.Env,
+	prepare prepareFunc,
+) (plan harness.Plan, nativeErr, err error) {
+	template, err := prepare(env, nil, true, harness.ModelSelection{})
 	if err != nil {
 		nativeErr = err
-		template, err = setupTools[tool].prepare(env, nil, false, harness.ModelSelection{})
+		template, err = prepare(env, nil, false, harness.ModelSelection{})
 	}
 	if err != nil {
 		return harness.Plan{}, nil, err
@@ -100,6 +111,11 @@ func applySnapshot(
 	if err != nil {
 		return harness.Plan{}, err
 	}
+	return attachSnapshot(plan, snapshot)
+}
+
+// attachSnapshot attaches the inspected baselines from the full read-only snapshot to a plan for the same tool.
+func attachSnapshot(plan, snapshot harness.Plan) (harness.Plan, error) {
 	byPath := make(map[string]harness.File, len(snapshot.Files))
 	for _, f := range snapshot.Files {
 		byPath[f.Path] = f

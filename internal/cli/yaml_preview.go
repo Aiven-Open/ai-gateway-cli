@@ -59,6 +59,10 @@ func (r redactor) yamlValues(value any, field string, nested bool) {
 	case map[string]any:
 		for key, child := range value {
 			name, inside := key, false
+			// Hermes reads a key from model.api; under providers the same name is an endpoint and stays visible.
+			if field == "model" && key == "api" {
+				name = "api_key"
+			}
 			if credentialName(field) {
 				name, inside = field, true
 			}

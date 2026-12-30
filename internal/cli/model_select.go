@@ -19,6 +19,7 @@ import (
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/claude"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/codex"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/copilot"
+	"github.com/aiven-open/ai-gateway-cli/internal/harness/hermes"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/omp"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/opencode"
 	"github.com/aiven-open/ai-gateway-cli/internal/harness/pi"
@@ -26,7 +27,7 @@ import (
 )
 
 func isLauncherPrefTool(tool string) bool {
-	return tool == "pi" || tool == "opencode" || tool == "omp" || tool == "copilot"
+	return tool == "pi" || tool == "opencode" || tool == "omp" || tool == "copilot" || tool == "hermes"
 }
 
 // grantedModelPref returns the persisted launcher alias for tool when table still grants it as a chat model.
@@ -45,8 +46,8 @@ func grantedModelPref(env config.Env, table []models.Model, tool string) string 
 }
 
 // effectiveToolSelection resolves the selection used for planning, review display, and protocol probes:
-// an explicit selection wins; otherwise for pi/opencode/omp/copilot, a persisted launcher preference that table grants
-// as a chat model is reused so native defaults, review output, and probes stay aligned.
+// an explicit selection wins; otherwise for launcher-preference tools, a persisted launcher preference that table
+// grants as a chat model is reused so native defaults, review output, and probes stay aligned.
 func effectiveToolSelection(
 	tool string,
 	table []models.Model,
@@ -251,6 +252,7 @@ func toolBadge(
 	tool string,
 	env config.Env,
 	existing configuredModel,
+	hermesView *hermes.Inspection,
 ) string {
 	if existing.present && !existing.granted {
 		return fmt.Sprintf(
@@ -277,6 +279,8 @@ func toolBadge(
 	case "omp":
 		_, err := omp.Ready(env.UserHome, env.BaseURL)
 		ready = err == nil
+	case "hermes":
+		ready = hermesView != nil && hermesView.Ready(env.BaseURL) == nil
 	case "claude":
 		ready = claude.Ready(env.UserHome, env.BaseURL) == nil
 	case "codex":
@@ -333,7 +337,7 @@ func resolvedToolModel(
 			}
 		}
 		return models.CodexOrFirst(table)
-	case "pi", "opencode", "omp", "copilot":
+	case "pi", "opencode", "omp", "copilot", "hermes":
 		return harness.AliasFor(table, sel)
 	}
 	return models.SonnetOrFirst(table)
@@ -596,7 +600,7 @@ func defaultToolPreviewModel(tool string, env config.Env, table []models.Model) 
 		return claude.DefaultModel(table)
 	case "codex":
 		return models.CodexOrFirst(table)
-	case "pi", "opencode", "omp", "copilot":
+	case "pi", "opencode", "omp", "copilot", "hermes":
 		if pref := grantedModelPref(env, table, tool); pref != "" {
 			return pref
 		}
@@ -1206,8 +1210,9 @@ func selectDirectPerTool(
 	return "", errors.New("no answer: expected tool numbers or names")
 }
 
-// launcherPrefModel is a Pi, OpenCode, OMP or Copilot launcher preference the key still grants, as a configured model, so a
-// single-tool rerun offers to keep it as the multi-tool path already does. Other tools have none.
+// launcherPrefModel is a Pi, OpenCode, OMP, Copilot or Hermes launcher preference the key still grants as a chat
+// model, as a configured model, so a single-tool rerun offers to keep it as the multi-tool path already does. Other
+// tools have none.
 func launcherPrefModel(env config.Env, table []models.Model, tool string) configuredModel {
 	pref := grantedModelPref(env, table, tool)
 	if pref == "" {

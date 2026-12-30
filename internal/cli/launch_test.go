@@ -629,6 +629,14 @@ func TestLaunchRefusesAToolWhoseConfigIsMoved(t *testing.T) {
 		{"omp", "OMP_PROFILE"},
 		{"omp", "PI_PROFILE"},
 		{"omp", "PI_CONFIG_DIR"},
+		{"hermes", "HERMES_HOME"},
+		{"hermes", "HERMES_DATA_DIR_SUFFIX"},
+		{"hermes", "HERMES_MANAGED_DIR"},
+		{"hermes", "HERMES_CONFIG_BACKEND"},
+		{"hermes", "HERMES_IGNORE_USER_CONFIG"},
+		{"hermes", "HERMES_MANAGED"},
+		{"hermes", "HERMES_TUI_GATEWAY_URL"},
+		{"hermes", "HERMES_SAFE_MODE"},
 	} {
 		h, name := tc.h, tc.name
 		t.Run(h+"/"+name, func(t *testing.T) {

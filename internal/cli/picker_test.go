@@ -5,6 +5,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,13 @@ var toolFiles = map[string]string{
 	"claude":   ".claude/aiven.settings.json",
 	"omp":      ".omp/agent/models.yml",
 	"copilot":  ".copilot/providers.json",
+	"hermes":   hermesFile,
 }
+
+// hermesFile is Hermes's config.yaml under the home directory.
+var hermesFile = map[bool]string{
+	true: "AppData/Local/hermes/config.yaml", false: ".hermes/config.yaml",
+}[runtime.GOOS == "windows"]
 
 func TestLaunchPickerRequiresOneInstalledHarnessAndCancelHasNoEffects(t *testing.T) {
 	t.Parallel()
@@ -33,7 +40,7 @@ func TestLaunchPickerRequiresOneInstalledHarnessAndCancelHasNoEffects(t *testing
 		{name: "uninstalled then single", selected: "pi", missing: []string{"codex"}, answers: []string{"codex", "pi"}},
 		{name: "cancel", answers: []string{""}, tail: "\nNothing launched.\n"},
 		{name: "EOF", code: 1},
-		{name: "none installed", missing: []string{"pi", "opencode", "codex", "claude", "omp", "copilot"}, code: 1},
+		{name: "none installed", missing: []string{"pi", "opencode", "codex", "claude", "omp", "copilot", "hermes"}, code: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -79,7 +86,7 @@ func TestSetupPickerKeepsGoingPastAToolWithMalformedConfig(t *testing.T) {
 }
 
 func TestSetupPickerOffersToolsOnPathAndConfiguresTheChosenOnes(t *testing.T) {
-	const later = "To configure a harness later, run: aiven-ai-gateway setup <pi|opencode|codex|claude|omp|copilot>\n"
+	const later = "To configure a harness later, run: aiven-ai-gateway setup <pi|opencode|codex|claude|omp|copilot|hermes>\n"
 	for _, tc := range []struct {
 		name     string
 		missing  []string
@@ -90,9 +97,9 @@ func TestSetupPickerOffersToolsOnPathAndConfiguresTheChosenOnes(t *testing.T) {
 		hint     string
 		reprompt int
 	}{
-		{name: "number from detected", missing: []string{"pi", "opencode", "omp", "copilot"}, answers: []string{"2", "", "", ""}, menu: "(found on PATH):\n  1) Codex (codex) — new\n  2) Claude Code (claude) — new\n", want: []string{"claude"}},
+		{name: "number from detected", missing: []string{"pi", "opencode", "omp", "copilot", "hermes"}, answers: []string{"2", "", "", ""}, menu: "(found on PATH):\n  1) Codex (codex) — new\n  2) Claude Code (claude) — new\n", want: []string{"claude"}},
 		{name: "names and numbers deduplicated", missing: []string{"omp"}, answers: []string{" 1, pi codex ", "", "", ""}, want: []string{"pi", "codex"}},
-		{name: "none found exits cleanly before key prompt", missing: []string{"pi", "opencode", "codex", "claude", "omp", "copilot"}, menu: "No supported coding harnesses found on PATH.", hint: "Run 'aiven-ai-gateway login' to save your key now.", code: 0},
+		{name: "none found exits cleanly before key prompt", missing: []string{"pi", "opencode", "codex", "claude", "omp", "copilot", "hermes"}, menu: "No supported coding harnesses found on PATH.", hint: "Run 'aiven-ai-gateway login' to save your key now.", code: 0},
 		{name: "enter skips", answers: []string{""}, hint: later},
 		{name: "s skips", answers: []string{"s"}, hint: later},
 		{name: "re-asks then accepts unavailable tool", missing: []string{"omp"}, answers: []string{"9", "omp"}, code: 1, reprompt: 1},
