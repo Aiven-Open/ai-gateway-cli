@@ -25,10 +25,15 @@ Commands
       Interactive steps support Esc / Shift+Tab to go back before saving.
       Interactive setup sets Aiven as default; --yes leaves tool defaults unchanged.
       Claude Code takes Claude models plus up to five models from other vendors.
-  launch [--plain] [harness] [--] [native args]
+  setup [harness] --idp --profile <name> [--project <uuid>] [-y|--yes] [--plain]
+      The same with a sign-in profile instead of a key: tools run token for each
+      request and send the project as X-Aiven-Project. No key file is read or written.
+  launch [--plain] [--profile <name> [--project <uuid>]] [harness] [--] [native args]
       Start one configured tool. Setup is required first; launch writes no
       configuration. Without a harness, a terminal offers one installed tool.
       Arguments after the harness (or after -- when picking) are forwarded literally.
+      --profile lists models with that sign-in profile instead of the saved key.
+      --project selects that project instead of the profile's own, as setup does.
   login
       Check that a key can list models, then save it. Sends no test request and
       configures no tool.

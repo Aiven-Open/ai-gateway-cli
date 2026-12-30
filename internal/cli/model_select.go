@@ -247,12 +247,14 @@ func shortHomePath(userHome, path string) string {
 	return "~/" + filepath.ToSlash(rel)
 }
 
-// toolBadge returns the Beat 1 live status badge for tool using read-only snapshot & gateway state.
+// toolBadge returns the Beat 1 live status badge for tool using read-only snapshot & gateway state. With signIn, a
+// tool counts as configured only when it already authenticates with that sign-in profile.
 func toolBadge(
 	tool string,
 	env config.Env,
 	existing configuredModel,
 	hermesView *hermes.Inspection,
+	signIn *harness.IdP,
 ) string {
 	if existing.present && !existing.granted {
 		return fmt.Sprintf(
@@ -271,24 +273,24 @@ func toolBadge(
 	var ready bool
 	switch tool {
 	case "pi":
-		_, err := pi.Ready(env.UserHome, env.BaseURL)
+		_, err := pi.Ready(env.UserHome, env.BaseURL, signIn)
 		ready = err == nil
 	case "opencode":
 		_, err := opencode.Ready(env.UserHome, env.ConfigHome, env.BaseURL)
-		ready = err == nil
+		ready = err == nil && signIn == nil
 	case "omp":
-		_, err := omp.Ready(env.UserHome, env.BaseURL)
+		_, err := omp.Ready(env.UserHome, env.BaseURL, signIn)
 		ready = err == nil
 	case "hermes":
-		ready = hermesView != nil && hermesView.Ready(env.BaseURL) == nil
+		ready = signIn == nil && hermesView != nil && hermesView.Ready(env.BaseURL) == nil
 	case "claude":
-		ready = claude.Ready(env.UserHome, env.BaseURL) == nil
+		ready = claude.Ready(env.UserHome, env.BaseURL, signIn) == nil
 	case "codex":
-		_, err := codex.Ready(env.UserHome, env.BaseURL)
+		_, err := codex.Ready(env.UserHome, env.BaseURL, signIn)
 		ready = err == nil
 	case "copilot":
 		_, err := copilot.Ready(env.UserHome, env.BaseURL)
-		ready = err == nil
+		ready = err == nil && signIn == nil
 	}
 	if !ready {
 		return "new"

@@ -232,14 +232,14 @@ func TestLaunchSelectsTheAivenProfileAndForwardsArgs(t *testing.T) {
 
 func TestReadyAcceptsSetupAndCompatibleManualWiring(t *testing.T) {
 	in := input(t, "gpt-6.1-sol")
-	if _, err := codex.Ready(in.UserHome, baseURL); err == nil {
+	if _, err := codex.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready before setup")
 	}
 	setUp(t, in)
-	if needsEnv, err := codex.Ready(in.UserHome, baseURL); err != nil || needsEnv {
+	if needsEnv, err := codex.Ready(in.UserHome, baseURL, nil); err != nil || needsEnv {
 		t.Errorf("Ready after setup = %v, %v", needsEnv, err)
 	}
-	if _, err := codex.Ready(in.UserHome, "https://other.example"); err == nil {
+	if _, err := codex.Ready(in.UserHome, "https://other.example", nil); err == nil {
 		t.Error("Ready for another gateway")
 	}
 	config := filepath.Join(in.UserHome, ".codex/config.toml")
@@ -247,11 +247,11 @@ func TestReadyAcceptsSetupAndCompatibleManualWiring(t *testing.T) {
 	manual := "[model_providers.aiven]\nbase_url = \"" + baseURL + "/v1\"\nwire_api = \"responses\"\nenv_key = \"" + creds.EnvVar + "\"\n"
 	write(t, config, manual)
 	write(t, profile, "model = \"gpt-6.1-sol\"\nmodel_provider = \"aiven\"\n")
-	if needsEnv, err := codex.Ready(in.UserHome, baseURL); err != nil || !needsEnv {
+	if needsEnv, err := codex.Ready(in.UserHome, baseURL, nil); err != nil || !needsEnv {
 		t.Errorf("Ready with an env_key provider = %v, %v", needsEnv, err)
 	}
 	write(t, config, strings.Replace(manual, creds.EnvVar, "OTHER_KEY", 1))
-	if _, err := codex.Ready(in.UserHome, baseURL); err == nil {
+	if _, err := codex.Ready(in.UserHome, baseURL, nil); err == nil {
 		t.Error("Ready with another env_key")
 	}
 	write(t, config, manual)
@@ -259,6 +259,7 @@ func TestReadyAcceptsSetupAndCompatibleManualWiring(t *testing.T) {
 	if _, err := codex.Ready(
 		in.UserHome,
 		baseURL,
+		nil,
 	); err == nil ||
 		!strings.Contains(err.Error(), "no Aiven model selection") {
 		t.Errorf("Ready without the profile's provider: %v", err)
@@ -342,7 +343,12 @@ func TestReadyRefusesIncompatibleWiring(t *testing.T) {
 				filepath.Join(home, ".codex/aiven.config.toml"),
 				"model = \"gpt-6.1-sol\"\nmodel_provider = \"aiven\"\n",
 			)
-			if _, err := codex.Ready(home, baseURL); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := codex.Ready(
+				home,
+				baseURL,
+				nil,
+			); err == nil ||
+				!strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
@@ -354,7 +360,7 @@ func TestReadyRefusesAMissingHome(t *testing.T) {
 	in := input(t, "gpt-6.1-sol")
 	setUp(t, in)
 	t.Chdir(in.UserHome)
-	if _, err := codex.Ready("", baseURL); err == nil || !errors.Is(err, config.ErrNoHome) {
+	if _, err := codex.Ready("", baseURL, nil); err == nil || !errors.Is(err, config.ErrNoHome) {
 		t.Errorf("Ready without a home: %v", err)
 	}
 }
@@ -375,5 +381,150 @@ func TestSetupWithExplicitSelectionReplacesModelInProfileAndDefaultConfig(t *tes
 	if profile["model"] != "glm-5" || cfg["model"] != "glm-5" ||
 		cfg["model_provider"] != "aiven" {
 		t.Fatalf("default custom: profile=%v cfg=%v", profile["model"], cfg)
+	}
+}
+
+const project = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+// signIn is a sign-in profile as setup --idp hands it on, the launcher at an absolute path.
+func signIn(projectID string) *harness.IdP {
+	return &harness.IdP{
+		Profile:   "work",
+		ProjectID: projectID,
+		Command:   filepath.Join(string(filepath.Separator), "bin", "aiven-ai-gateway"),
+		Gateway:   baseURL,
+	}
+}
+
+// With a sign-in profile the provider runs the token command, refreshed within the token cache's margin, sends the
+// pinned project as X-Aiven-Project and needs no OpenAI login or key variable; the plan claims the sign-in.
+func TestSetupWithASignInProfileRunsTheTokenCommand(t *testing.T) {
+	t.Parallel()
+	for name, projectID := range map[string]string{"project pinned": project, "single project": ""} {
+		in := input(t, "gpt-6.1-sol")
+		in.IdP = signIn(projectID)
+		plan, err := codex.Setup(in)
+		if err != nil || !plan.UsesIdP {
+			t.Fatalf("%s: plan %+v, %v", name, plan, err)
+		}
+		for _, f := range plan.Files {
+			cfg := decode(t, f)
+			provider := cfg["model_providers"].(map[string]any)["aiven"].(map[string]any)
+			want := map[string]any{
+				"name": "Aiven AI Gateway", "base_url": baseURL + "/v1", "wire_api": "responses",
+				"requires_openai_auth": false,
+				"auth": map[string]any{
+					"command":             in.IdP.Command,
+					"args":                []any{"token", "--profile", "work", "--gateway", baseURL},
+					"refresh_interval_ms": int64(240000),
+					"timeout_ms":          int64(20000),
+				},
+			}
+			if projectID != "" {
+				want["http_headers"] = map[string]any{"X-Aiven-Project": projectID}
+			}
+			if !reflect.DeepEqual(provider, want) {
+				t.Errorf("%s: %s provider = %v, want %v", name, f.Path, provider, want)
+			}
+			for field, value := range map[string]string{
+				"model_providers.aiven.auth": in.IdP.Command, "x-aiven-project": project,
+			} {
+				if !f.Reference(field, value) {
+					t.Errorf("%s: %s preview hides %s %q", name, f.Path, field, value)
+				}
+			}
+			write(t, f.Path, string(f.Data))
+		}
+		if needsEnv, err := codex.Ready(in.UserHome, baseURL, in.IdP); err != nil || needsEnv {
+			t.Errorf("%s: Ready = %v, %v", name, needsEnv, err)
+		}
+		if _, err := codex.Ready(in.UserHome, baseURL, nil); err == nil {
+			t.Errorf("%s: a key launch accepted the sign-in wiring", name)
+		}
+		launch, err := codex.Launch(harness.Input{IdP: in.IdP})
+		if err != nil || !launch.UsesIdP || launch.Env != nil {
+			t.Errorf("%s: launch plan %+v, %v", name, launch, err)
+		}
+	}
+}
+
+// Switching between a key, a pinned project and the single-project form rewrites only the selector header: the
+// user's other headers stay, and a selector in any spelling is replaced rather than duplicated.
+func TestSetupReplacesOnlyTheProjectHeader(t *testing.T) {
+	t.Parallel()
+	in := input(t, "gpt-6.1-sol")
+	path := filepath.Join(in.UserHome, ".codex/config.toml")
+	write(
+		t,
+		path,
+		"[model_providers.aiven]\nname = \"Aiven\"\n\n[model_providers.aiven.http_headers]\n"+
+			"x-aiven-project = \"11111111-2222-3333-4444-555555555555\"\nX-Trace = \"on\"\n",
+	)
+	headers := func(cfg map[string]any) map[string]any {
+		h, _ := cfg["model_providers"].(map[string]any)["aiven"].(map[string]any)["http_headers"].(map[string]any)
+		return h
+	}
+	in.IdP = signIn(project)
+	cfg, _ := setUp(t, in)
+	if want := map[string]any{
+		"X-Aiven-Project": project,
+		"X-Trace":         "on",
+	}; !reflect.DeepEqual(
+		headers(cfg),
+		want,
+	) {
+		t.Errorf("pinned: headers %v, want %v", headers(cfg), want)
+	}
+	in.IdP = signIn("")
+	if cfg, _ = setUp(t, in); !reflect.DeepEqual(headers(cfg), map[string]any{"X-Trace": "on"}) {
+		t.Errorf("single project: headers %v, want only X-Trace", headers(cfg))
+	}
+	in.IdP = nil
+	if cfg, _ = setUp(t, in); !reflect.DeepEqual(headers(cfg), map[string]any{"X-Trace": "on"}) {
+		t.Errorf("key: headers %v, want only X-Trace", headers(cfg))
+	}
+	write(t, path, "[model_providers.aiven]\nhttp_headers = 1\n")
+	if _, err := codex.Setup(in); err == nil || !strings.Contains(err.Error(), "http_headers") {
+		t.Errorf("headers not a table: %v", err)
+	}
+}
+
+// Ready with a sign-in profile refuses wiring that would send another credential, never refresh the token within its
+// lifetime, run another profile's command or select another project.
+func TestReadyWithASignInProfileRefusesOtherWiring(t *testing.T) {
+	t.Parallel()
+	in := input(t, "gpt-6.1-sol")
+	in.IdP = signIn(project)
+	head := "[model_providers.aiven]\nbase_url = \"" + baseURL + "/v1\"\nwire_api = \"responses\"\n"
+	auth := "[model_providers.aiven.auth]\ncommand = " + strconv.Quote(in.IdP.Command) +
+		"\nargs = [\"token\", \"--profile\", \"work\", \"--gateway\", \"" + baseURL + "\"]\n"
+	headers := "[model_providers.aiven.http_headers]\nX-Aiven-Project = \"" + project + "\"\n"
+	for name, tc := range map[string]struct{ config, want string }{
+		"ready":                 {head + auth + "refresh_interval_ms = 240000\n" + headers, ""},
+		"no refresh interval":   {head + auth + headers, "does not refresh"},
+		"interval too long":     {head + auth + "refresh_interval_ms = 600000\n" + headers, "does not refresh"},
+		"interval past reuse":   {head + auth + "refresh_interval_ms = 240001\n" + headers, "does not refresh"},
+		"another gateway":       {head + strings.Replace(auth, baseURL, "https://other.example", 1) + "refresh_interval_ms = 240000\n" + headers, "incompatible"},
+		"two project spellings": {head + auth + "refresh_interval_ms = 240000\n" + headers + "x-aiven-project = \"" + project + "\"\n", "more than once"},
+		"interval zero":         {head + auth + "refresh_interval_ms = 0\n" + headers, "does not refresh"},
+		"another profile":       {head + strings.Replace(auth, `"work"`, `"other"`, 1) + "refresh_interval_ms = 240000\n" + headers, "incompatible"},
+		"the key helper":        {head + "[model_providers.aiven.auth]\ncommand = \"sh\"\nargs = [\"-c\", \"cat key\"]\n", "incompatible"},
+		"the key variable":      {head + "env_key = \"" + creds.EnvVar + "\"\n", "does not refresh"},
+		"no project header":     {head + auth + "refresh_interval_ms = 240000\n", "selects project \"\""},
+		"another project":       {head + auth + "refresh_interval_ms = 240000\n" + strings.Replace(headers, "0f8fad5b", "1f8fad5b", 1), "selects project"},
+		"OpenAI auth with auth": {head + "requires_openai_auth = true\n" + auth + "refresh_interval_ms = 240000\n" + headers, "incompatible"},
+	} {
+		home := t.TempDir()
+		write(t, filepath.Join(home, ".codex/config.toml"), tc.config)
+		write(
+			t,
+			filepath.Join(home, ".codex/aiven.config.toml"),
+			"model = \"gpt-6.1-sol\"\nmodel_provider = \"aiven\"\n",
+		)
+		_, err := codex.Ready(home, baseURL, in.IdP)
+		if tc.want == "" && err != nil ||
+			tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: Ready = %v, want %q", name, err, tc.want)
+		}
 	}
 }

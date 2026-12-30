@@ -5,7 +5,9 @@ package harness_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -120,6 +122,75 @@ func TestObjectAddsAnAbsentObjectAndRefusesAnotherType(t *testing.T) {
 	); err == nil ||
 		!strings.Contains(err.Error(), `f: "str" is not a JSON object`) {
 		t.Errorf("string: err = %v", err)
+	}
+}
+
+// gatewayOrigin is a gateway origin with a port, as config.Load normalises one.
+const gatewayOrigin = "https://gateway.example:8443"
+
+// sh runs the token command line as the launcher at its path with the token arguments, whatever the path holds.
+func TestCommandLineRunsTheLauncherThroughSh(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("sh is not the shell tools use on Windows")
+	}
+	dir := filepath.Join(t.TempDir(), `it's "my" $HOME tools`)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(dir, "aiven-ai-gateway")
+	if err := os.WriteFile(
+		launcher,
+		[]byte("#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\"\n"),
+		0o700,
+	); err != nil {
+		t.Fatal(err)
+	}
+	line, err := harness.IdP{Profile: "work", Command: launcher, Gateway: gatewayOrigin}.CommandLine(
+		runtime.GOOS,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("sh", "-c", line).Output()
+	if want := launcher + "\ntoken\n--profile\nwork\n--gateway\n" + gatewayOrigin + "\n"; err != nil ||
+		string(out) != want {
+		t.Errorf("sh -c %q = %q, %v; want %q", line, out, err, want)
+	}
+}
+
+// On Windows the line is read by Git Bash or cmd.exe, so a path is double-quoted and one either shell would change
+// inside double quotes is refused rather than written.
+func TestCommandLineOnWindowsQuotesOnlyWhatBothShellsReadAlike(t *testing.T) {
+	t.Parallel()
+	const args = " token --profile work --gateway " + gatewayOrigin
+	for path, want := range map[string]string{
+		`C:\Users\a\AppData\Roaming\npm\aiven-ai-gateway.cmd`: `"C:\Users\a\AppData\Roaming\npm\aiven-ai-gateway.cmd"` + args,
+		`C:\Program Files (x86)\aiven\aiven-ai-gateway.exe`:   `"C:\Program Files (x86)\aiven\aiven-ai-gateway.exe"` + args,
+		`C:/tools/aiven-ai-gateway.exe`:                       `C:/tools/aiven-ai-gateway.exe` + args,
+		`C:\Users\100%\aiven-ai-gateway.cmd`:                  "",
+		`C:\Users\$x\aiven-ai-gateway.cmd`:                    "",
+		`C:\Users\a"b\aiven-ai-gateway.cmd`:                   "",
+		`C:\Users\a!b\aiven-ai-gateway.cmd`:                   "",
+		"C:\\Users\\a`b\\aiven-ai-gateway.cmd":                "",
+		`\\server\share\aiven-ai-gateway.cmd`:                 "",
+		"C:\\Users\\a\nb\\aiven-ai-gateway.cmd":               "",
+	} {
+		got, err := harness.IdP{
+			Profile: "work",
+			Command: path,
+			Gateway: gatewayOrigin,
+		}.CommandLine(
+			"windows",
+		)
+		if got != want || (want == "") != (err != nil) {
+			t.Errorf("%q: %q, %v; want %q", path, got, err, want)
+		}
+	}
+	if _, err := (harness.IdP{Profile: "work", Command: "/opt/a\tb/aiven-ai-gateway"}).CommandLine(
+		"linux",
+	); err == nil {
+		t.Error("a control character in a POSIX path was written")
 	}
 }
 

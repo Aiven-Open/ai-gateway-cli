@@ -182,11 +182,7 @@ func launchClaude(
 	p presenter,
 	auth launchAuth,
 ) int {
-	// claude.Input has no sign-in profile yet, so its launch would use the key file.
-	if auth.signIn != nil {
-		return fail(deps, errNoSignIn(deps.command(), "claude").Error())
-	}
-	if err := claude.Ready(env.UserHome, env.BaseURL); err != nil {
+	if err := claude.Ready(env.UserHome, env.BaseURL, auth.signIn); err != nil {
 		return setupRequired(deps, "claude", err, auth)
 	}
 	_, table, code := grantedModels(ctx, "claude", env, deps, p, auth)
@@ -200,6 +196,7 @@ func launchClaude(
 			UserHome: env.UserHome,
 			WorkDir:  env.WorkDir,
 			Args:     args,
+			IdP:      auth.signIn,
 		},
 	)
 	if err != nil {
@@ -216,7 +213,10 @@ func launchCodex(
 	p presenter,
 	auth launchAuth,
 ) int {
-	return launchTable(ctx, "codex", args, env, deps, p, auth, codex.Ready, codex.Launch)
+	ready := func(home, baseURL string) (bool, error) {
+		return codex.Ready(home, baseURL, auth.signIn)
+	}
+	return launchTable(ctx, "codex", args, env, deps, p, auth, ready, codex.Launch)
 }
 
 func launchCopilot(
@@ -243,7 +243,10 @@ func launchPi(
 			return fail(deps, err.Error())
 		}
 	}
-	return launchTable(ctx, "pi", args, env, deps, p, auth, pi.Ready, pi.Launch)
+	ready := func(home, baseURL string) (bool, error) {
+		return pi.Ready(home, baseURL, auth.signIn)
+	}
+	return launchTable(ctx, "pi", args, env, deps, p, auth, ready, pi.Launch)
 }
 
 func launchOpencode(
@@ -268,7 +271,10 @@ func launchOmp(
 	p presenter,
 	auth launchAuth,
 ) int {
-	return launchTable(ctx, "omp", args, env, deps, p, auth, omp.Ready, omp.Launch)
+	ready := func(home, baseURL string) (bool, error) {
+		return omp.Ready(home, baseURL, auth.signIn)
+	}
+	return launchTable(ctx, "omp", args, env, deps, p, auth, ready, omp.Launch)
 }
 
 // launchHermes checks a stored key before Hermes may run, inspects Hermes once to check its version and wiring, lists
@@ -353,6 +359,11 @@ func launchTable(
 			sel = harness.ModelSelection{Model: alias}
 		}
 	}
+	// A note that names a command must keep the sign-in profile: the short form reads the key file.
+	relaunch := deps.command()
+	if auth.signIn != nil {
+		relaunch += " launch" + signInFlags(auth.signIn.Profile, auth.project)
+	}
 	plan, err := prepare(
 		harness.Input{
 			Table:      table,
@@ -361,7 +372,7 @@ func launchTable(
 			ConfigHome: env.ConfigHome,
 			Args:       args,
 			Selection:  sel,
-			Command:    deps.command(),
+			Command:    relaunch,
 			IdP:        auth.signIn,
 		},
 	)
